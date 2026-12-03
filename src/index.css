@@ -1,0 +1,99 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #15110d;
+  --color-panel: #1e1812;
+  --color-panel-soft: #2c241b;
+  --color-line: rgba(206, 170, 106, 0.2);
+  --color-line-strong: rgba(206, 170, 106, 0.42);
+  --color-gold: #d8ab4f;
+  --color-gold-bright: #f3cd78;
+  --color-text-warm: #f0e4cb;
+  --color-muted: #a2917a;
+  --color-danger: #e07a63;
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    font-family: 'Microsoft YaHei', 'PingFang SC', 'Noto Sans SC', system-ui, sans-serif;
+    font-synthesis: none;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    overflow: hidden;
+    background: var(--color-ink);
+    color: var(--color-text-warm);
+  }
+
+  #root {
+    position: relative;
+  }
+
+  canvas {
+    display: block;
+    touch-action: none;
+  }
+
+  button {
+    font: inherit;
+  }
+}
+
+/* Drei renders city labels outside the Tailwind tree, so their look lives here. */
+.city-label {
+  font-family: 'Songti SC', 'SimSun', 'Noto Serif SC', 'Times New Roman', serif;
+  font-size: 13px;
+  line-height: 1.2;
+  letter-spacing: 1.2px;
+  color: #2b2013;
+  background: rgba(244, 232, 204, 0.88);
+  border: 1px solid rgba(99, 74, 40, 0.45);
+  border-radius: 3px;
+  padding: 1px 7px 2px;
+  white-space: nowrap;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.3);
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+
+.city-label.is-selected {
+  background: #f8e8b8;
+  border-color: #b8860b;
+  color: #1c1409;
+}
+
+/* Native controls keep a consistent parchment accent. */
+input[type='range'] {
+  accent-color: var(--color-gold);
+}
+
+input[type='color'] {
+  color-scheme: dark;
+}
+
+.inspector-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(206, 170, 106, 0.25) transparent;
+}
+
+.inspector-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+
+.inspector-scroll::-webkit-scrollbar-thumb {
+  background: rgba(206, 170, 106, 0.25);
+  border-radius: 4px;
+}
+
+.inspector-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
