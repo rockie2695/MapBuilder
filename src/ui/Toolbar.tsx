@@ -23,6 +23,7 @@ import {
   type Language,
 } from '../i18n'
 import { rendererRef } from '../scene/rendererRef'
+import { TEMPLATE_IDS } from '../map/templates'
 import {
   activeSubtleButton,
   activeToolbarButton,
@@ -113,21 +114,23 @@ export function Toolbar() {
   const inspectorOpen = useEditor((s) => s.inspectorOpen)
   const fileRef = useRef<HTMLInputElement>(null)
   const [moreOpen, setMoreOpen] = useState(false)
+  const [templatesOpen, setTemplatesOpen] = useState(false)
 
   const toggleTool = useEditor((s) => s.toggleTool)
   const setAreaKind = useEditor((s) => s.setAreaKind)
   const undo = useEditor((s) => s.undo)
   const redo = useEditor((s) => s.redo)
   const resetView = useEditor((s) => s.resetView)
-  const newDoc = useEditor((s) => s.newDoc)
   const setInspectorOpen = useEditor((s) => s.setInspectorOpen)
 
   const cityKind = useEditor((s) => s.cityKind)
   const citySize = useEditor((s) => s.citySize)
   const cityColor = useEditor((s) => s.cityColor)
+  const cityRot = useEditor((s) => s.cityRot)
   const setCityKind = useEditor((s) => s.setCityKind)
   const setCitySize = useEditor((s) => s.setCitySize)
   const setCityColor = useEditor((s) => s.setCityColor)
+  const setCityRot = useEditor((s) => s.setCityRot)
 
   const roadKind = useEditor((s) => s.roadKind)
   const roadWidth = useEditor((s) => s.roadWidth)
@@ -142,6 +145,9 @@ export function Toolbar() {
   const setRiverWidth = useEditor((s) => s.setRiverWidth)
   const setRiverOpacity = useEditor((s) => s.setRiverOpacity)
   const setRiverSmooth = useEditor((s) => s.setRiverSmooth)
+
+  const roadSnap = useEditor((s) => s.roadSnap)
+  const setRoadSnap = useEditor((s) => s.setRoadSnap)
 
   const areaRounded = useEditor((s) => s.areaRounded)
   const areaColor = useEditor((s) => s.areaColor)
@@ -188,7 +194,13 @@ export function Toolbar() {
   }
 
   const handleNew = () => {
-    if (confirm(t('dialogs.create'))) newDoc()
+    setTemplatesOpen(true)
+    setMoreOpen(false)
+  }
+
+  const applyTemplate = (id: (typeof TEMPLATE_IDS)[number]) => {
+    useEditor.getState().applyTemplate(id)
+    setTemplatesOpen(false)
   }
 
   const switchLanguage = (code: Language) => {
@@ -228,6 +240,19 @@ export function Toolbar() {
             value={cityColor}
             onChange={(e) => setCityColor(e.target.value)}
           />
+          <OptionsDivider />
+          <OptionLabel>{t('fields.rotate')}</OptionLabel>
+          <input
+            type="range"
+            aria-label={t('fields.rotate')}
+            className="w-24 accent-gold"
+            min={0}
+            max={360}
+            step={5}
+            value={cityRot}
+            onChange={(e) => setCityRot(Number(e.target.value))}
+          />
+          <span className="w-9 text-[11px] text-gold tabular-nums">{Math.round(cityRot)}°</span>
         </>
       )
     }
@@ -256,6 +281,10 @@ export function Toolbar() {
           <OptionsDivider />
           <CheckOption checked={roadSmooth} onChange={setRoadSmooth}>
             {t('fields.smooth')}
+          </CheckOption>
+          <OptionsDivider />
+          <CheckOption checked={roadSnap} onChange={setRoadSnap}>
+            {t('fields.roadSnap')}
           </CheckOption>
         </>
       )
@@ -477,6 +506,42 @@ export function Toolbar() {
                 {t(`languages.${lang.code}`)}
               </button>
             ))}
+          </div>
+        </div>
+      )}
+
+      {templatesOpen && (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4"
+          onClick={() => setTemplatesOpen(false)}
+        >
+          <div
+            className="flex w-[min(94vw,460px)] flex-col gap-3 rounded-[14px] border border-line p-4 shadow-[0_24px_60px_rgba(0,0,0,0.6)]"
+            style={{ background: 'linear-gradient(180deg, rgba(41,33,25,0.98), rgba(23,18,14,0.98))' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="m-0 font-['Songti_SC','SimSun','Noto_Serif_SC',serif] text-base tracking-[2px] text-gold-bright">
+              {t('dialogs.templates')}
+            </h3>
+            <p className="m-0 text-[12px] leading-relaxed text-muted">{t('dialogs.templatesHint')}</p>
+            <div className="flex flex-col gap-1.5">
+              {TEMPLATE_IDS.map((id) => (
+                <button
+                  key={id}
+                  className="flex cursor-pointer flex-col items-start gap-0.5 rounded-[10px] border border-line bg-black/25 px-3 py-2 text-left transition-colors hover:border-gold/50 hover:bg-black/40"
+                  onClick={() => applyTemplate(id)}
+                >
+                  <b className="text-[13px] font-semibold text-text-warm">{t(`templates.${id}.name`)}</b>
+                  <span className="text-[11.5px] leading-relaxed text-muted">{t(`templates.${id}.desc`)}</span>
+                </button>
+              ))}
+            </div>
+            <button
+              className={`${toolbarButton} self-end`}
+              onClick={() => setTemplatesOpen(false)}
+            >
+              {t('dialogs.cancel')}
+            </button>
           </div>
         </div>
       )}

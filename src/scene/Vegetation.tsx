@@ -4,7 +4,10 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { Area, Vec2 } from '../map/types'
 import { areaHoleOutlines, areaOutline, polygonArea, scatterPoints } from '../map/geometry'
+import { reliefHeight } from '../map/terrain'
+import { SEASON_TINT } from '../map/season'
 import { hashString, mulberry32 } from '../map/util'
+import { useEditor } from '../store/editor'
 
 const TRUNK_GEO = new THREE.CylinderGeometry(1.5, 2.2, 10, 5)
 TRUNK_GEO.translate(0, 5, 0)
@@ -90,6 +93,7 @@ function useInstanceTransform<T extends InstanceItem>(
   items: T[],
   renderOrder = 0,
 ) {
+  const world = useEditor((s) => s.doc.world)
   useLayoutEffect(() => {
     const mesh = ref.current
     if (!mesh) return
@@ -102,7 +106,7 @@ function useInstanceTransform<T extends InstanceItem>(
       const item = items[i]
       euler.set(0, item.rot, 0)
       quat.setFromEuler(euler)
-      pos.set(item.x, 0, item.z)
+      pos.set(item.x, reliefHeight(item.x, item.z, world), item.z)
       scl.set(item.sx ?? item.scale, item.sy ?? item.scale, item.sx ?? item.scale)
       matrix.compose(pos, quat, scl)
       mesh.setMatrixAt(i, matrix)
@@ -111,7 +115,7 @@ function useInstanceTransform<T extends InstanceItem>(
     mesh.instanceMatrix.needsUpdate = true
     mesh.computeBoundingSphere()
     mesh.renderOrder = renderOrder
-  }, [ref, items, renderOrder])
+  }, [ref, items, renderOrder, world])
 }
 
 function useInstanceColors<T extends InstanceItem>(
@@ -119,12 +123,17 @@ function useInstanceColors<T extends InstanceItem>(
   items: T[],
   tint: (item: T, i: number) => THREE.Color,
 ) {
+  const season = useEditor((s) => s.season)
+  const st = SEASON_TINT[season]
   useLayoutEffect(() => {
     const mesh = ref.current
     if (!mesh) return
-    for (let i = 0; i < items.length; i++) mesh.setColorAt(i, tint(items[i], i))
+    const color = new THREE.Color()
+    for (let i = 0; i < items.length; i++) {
+      mesh.setColorAt(i, color.copy(tint(items[i], i)).offsetHSL(st.hue, st.sat - 1, st.light))
+    }
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
-  }, [ref, items, tint])
+  }, [ref, items, tint, season, st])
 }
 
 function forestCount(footprint: number, density: number): number {

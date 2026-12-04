@@ -3,14 +3,16 @@ import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { useEditor } from '../store/editor'
 import { screenToGround } from './screenToGround'
+import { worldHeight } from '../map/terrain'
 import { clamp } from '../map/util'
+import { DEFAULT_VIEW_DIST, MAX_VIEW_DIST, MIN_VIEW_DIST } from '../map/types'
 
-const MIN_DIST = 300
-const MAX_DIST = 7200
+const MIN_DIST = MIN_VIEW_DIST
+const MAX_DIST = MAX_VIEW_DIST
 const MIN_PHI = 0.34
 const MAX_PHI = 1.16
 const DEFAULT_PHI = 0.94
-const DEFAULT_DIST = 4700
+const DEFAULT_DIST = DEFAULT_VIEW_DIST
 
 interface CameraState {
   target: THREE.Vector3
@@ -29,6 +31,7 @@ export function CameraRig() {
   const { camera, gl } = useThree()
   const resetToken = useEditor((s) => s.viewResetToken)
   const focusRequest = useEditor((s) => s.focusRequest)
+  const zoomRequest = useEditor((s) => s.zoomRequest)
   const state = useRef<CameraState>({
     target: new THREE.Vector3(0, 0, 0),
     theta: 0,
@@ -54,6 +57,14 @@ export function CameraRig() {
     s.dist = Math.min(Math.max(s.dist, 700), 1800)
     useEditor.getState().setViewDist(s.dist)
   }, [focusRequest])
+
+  /* Zoom requests come from the status bar slider. */
+  useEffect(() => {
+    if (!zoomRequest) return
+    const s = state.current
+    s.dist = clamp(zoomRequest.dist, MIN_DIST, MAX_DIST)
+    useEditor.getState().setViewDist(s.dist)
+  }, [zoomRequest])
 
   useEffect(() => {
     const el = gl.domElement
@@ -172,7 +183,8 @@ export function CameraRig() {
       const factor = Math.exp(e.deltaY * 0.0012)
       const next = clamp(s.dist * factor, MIN_DIST, MAX_DIST)
       if (Math.abs(next - s.dist) < 0.5) return
-      const ground = screenToGround(e.clientX, e.clientY, camera, el)
+      const world = useEditor.getState().doc.world
+      const ground = screenToGround(e.clientX, e.clientY, camera, el, worldHeight(world))
       if (ground) {
         const k = next / s.dist
         s.target.x = ground.x + (s.target.x - ground.x) * k

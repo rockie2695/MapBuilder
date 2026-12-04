@@ -2,6 +2,7 @@ import { useEffect, useMemo } from 'react'
 import { Line } from '@react-three/drei'
 import type { Vec2 } from '../map/types'
 import { buildPath, ribbonGeometry } from '../map/geometry'
+import { reliefHeight } from '../map/terrain'
 import { useEditor } from '../store/editor'
 
 /** Rubber-band preview from the selected road start to the cursor. */
@@ -34,8 +35,12 @@ function RoadDraftInner({
   width: number
   smooth: boolean
 }) {
+  const world = useEditor((s) => s.doc.world)
   const distance = Math.hypot(b.x - a.x, b.z - a.z)
-  const path = useMemo(() => buildPath([a, b], smooth), [a, b, smooth])
+  const path = useMemo(
+    () => buildPath([a, b], smooth).map((p) => p.setY(reliefHeight(p.x, p.z, world))),
+    [a, b, smooth, world],
+  )
 
   const casing = useMemo(
     () => (distance > 1 ? ribbonGeometry(path, width + 11, 2) : null),
@@ -51,10 +56,10 @@ function RoadDraftInner({
 
   const linePoints = useMemo<[number, number, number][]>(
     () => [
-      [a.x, 2.8, a.z],
-      [b.x, 2.8, b.z],
+      [a.x, reliefHeight(a.x, a.z, world) + 2.8, a.z],
+      [b.x, reliefHeight(b.x, b.z, world) + 2.8, b.z],
     ],
-    [a, b],
+    [a, b, world],
   )
 
   return (
@@ -82,7 +87,12 @@ function RoadDraftInner({
       />
 
       {distance > 1 && (
-        <mesh rotation-x={-Math.PI / 2} position={[b.x, 4, b.z]} renderOrder={7} raycast={() => null}>
+        <mesh
+          rotation-x={-Math.PI / 2}
+          position={[b.x, reliefHeight(b.x, b.z, world) + 4, b.z]}
+          renderOrder={7}
+          raycast={() => null}
+        >
           <ringGeometry args={[18, 28, 28]} />
           <meshBasicMaterial color="#4fd1c5" transparent opacity={0.8} side={2} />
         </mesh>

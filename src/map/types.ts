@@ -8,6 +8,8 @@ export type RoadKind = 'land' | 'sea' | 'rail'
 export type AreaKind = 'forest' | 'mountain' | 'water' | 'desert' | 'grass' | 'farm' | 'territory'
 export type MountainVariant = 'snow' | 'forest' | 'grass' | 'barren'
 export type Lighting = 'day' | 'dusk' | 'night'
+export type Season = 'spring' | 'summer' | 'autumn' | 'winter'
+export type ShadowQuality = 'off' | 'low' | 'high'
 export type Tool = 'select' | 'city' | 'road' | 'river' | 'area'
 
 export interface City {
@@ -18,6 +20,8 @@ export interface City {
   kind: CityKind
   size: number
   color: string
+  /** Model yaw in degrees (0–360). Old documents without it default to 0. */
+  rot?: number
 }
 
 export interface Road {
@@ -61,10 +65,30 @@ export interface Area {
   rounded: boolean
 }
 
+export interface UnderlayImage {
+  /** Data URL of the reference image. */
+  url: string
+  x: number
+  z: number
+  w: number
+  h: number
+  rot: number
+  opacity: number
+}
+
 export interface MapDoc {
   version: 1
   meta: { name: string; createdAt: string; updatedAt: string }
-  world: { size: number; grid: number }
+  world: {
+    size: number
+    grid: number
+    /** Max hill height in world units; 0 keeps the map flat. */
+    relief?: number
+    /** Terrain seed used by the procedural relief. */
+    seed?: number
+    /** Optional reference image laid over the ground. */
+    image?: UnderlayImage
+  }
   cities: City[]
   roads: Road[]
   rivers: River[]
@@ -89,6 +113,10 @@ export const AREA_KINDS: AreaKind[] = ['forest', 'mountain', 'water', 'desert', 
 export const MOUNTAIN_VARIANTS: MountainVariant[] = ['snow', 'forest', 'grass', 'barren']
 
 export const LIGHTING_KINDS: Lighting[] = ['day', 'dusk', 'night']
+
+export const SEASON_KINDS: Season[] = ['spring', 'summer', 'autumn', 'winter']
+
+export const SHADOW_QUALITIES: ShadowQuality[] = ['off', 'low', 'high']
 
 export const AREA_DEFAULT_COLOR: Record<AreaKind, string> = {
   forest: '#3f6b45',
@@ -130,3 +158,10 @@ export const WORLD_MIN_SIZE = 1000
 export const WORLD_MAX_SIZE = 12000
 export const GRID_MIN = 20
 export const GRID_MAX = 400
+export const RELIEF_MAX = 600
+export const RELIEF_STEP = 20
+
+/** Camera distance limits, shared by the camera rig and the zoom slider. */
+export const MIN_VIEW_DIST = 300
+export const MAX_VIEW_DIST = 7200
+export const DEFAULT_VIEW_DIST = 4700

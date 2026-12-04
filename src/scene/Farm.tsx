@@ -3,7 +3,9 @@ import type { RefObject } from 'react'
 import * as THREE from 'three'
 import type { Area } from '../map/types'
 import { areaHoleOutlines, areaOutline, pointInArea } from '../map/geometry'
+import { reliefHeight } from '../map/terrain'
 import { hashString, mulberry32 } from '../map/util'
+import { useEditor } from '../store/editor'
 
 const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1)
 
@@ -72,6 +74,7 @@ function usePlotTransforms(
   plots: Plot[],
   y: number,
 ) {
+  const world = useEditor((s) => s.doc.world)
   useLayoutEffect(() => {
     const mesh = ref.current
     if (!mesh) return
@@ -84,7 +87,7 @@ function usePlotTransforms(
       const plot = plots[i]
       euler.set(0, plot.rot, 0)
       quat.setFromEuler(euler)
-      pos.set(plot.x, y, plot.z)
+      pos.set(plot.x, y + reliefHeight(plot.x, plot.z, world), plot.z)
       scale.set(plot.w, 1.2, plot.d)
       matrix.compose(pos, quat, scale)
       mesh.setMatrixAt(i, matrix)
@@ -92,13 +95,14 @@ function usePlotTransforms(
     mesh.count = plots.length
     mesh.instanceMatrix.needsUpdate = true
     mesh.computeBoundingSphere()
-  }, [ref, plots, y])
+  }, [ref, plots, y, world])
 }
 
 function useFurrowTransforms(
   ref: RefObject<THREE.InstancedMesh | null>,
   furrows: Furrow[],
 ) {
+  const world = useEditor((s) => s.doc.world)
   useLayoutEffect(() => {
     const mesh = ref.current
     if (!mesh) return
@@ -111,7 +115,7 @@ function useFurrowTransforms(
       const furrow = furrows[i]
       euler.set(0, furrow.rot, 0)
       quat.setFromEuler(euler)
-      pos.set(furrow.x, 1.72, furrow.z)
+      pos.set(furrow.x, 1.72 + reliefHeight(furrow.x, furrow.z, world), furrow.z)
       scale.set(furrow.w, 0.36, 2.3)
       matrix.compose(pos, quat, scale)
       mesh.setMatrixAt(i, matrix)
@@ -119,7 +123,7 @@ function useFurrowTransforms(
     mesh.count = furrows.length
     mesh.instanceMatrix.needsUpdate = true
     mesh.computeBoundingSphere()
-  }, [ref, furrows])
+  }, [ref, furrows, world])
 }
 
 function usePlotColors(
@@ -254,6 +258,7 @@ export function Farm({ area }: { area: Area }) {
 }
 
 function Farmstead({ plot }: { plot: Plot }) {
+  const world = useEditor((s) => s.doc.world)
   const posts = useMemo(() => {
     const out: { x: number; z: number }[] = []
     const count = 8
@@ -267,7 +272,7 @@ function Farmstead({ plot }: { plot: Plot }) {
   const wall = plot.tone % 2 === 0 ? WALL_MAT : WALL_ALT
 
   return (
-    <group position={[plot.x, 1.7, plot.z]} rotation-y={plot.rot}>
+    <group position={[plot.x, 1.7 + reliefHeight(plot.x, plot.z, world), plot.z]} rotation-y={plot.rot}>
       <mesh geometry={UNIT_BOX} material={YARD_MAT} position={[0, 0.1, 0]} scale={[plot.w * 0.92, 0.3, plot.d * 0.92]} receiveShadow />
 
       {/* Farmhouse */}

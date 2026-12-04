@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { useThree } from '@react-three/fiber'
 import { useEditor } from '../store/editor'
 import { screenToGround } from './screenToGround'
+import { worldHeight } from '../map/terrain'
 import { clearDragTarget, getDragTarget } from './dragState'
 
 /** Translates window-level pointer movement into live document edits. */
@@ -10,7 +11,8 @@ export function Interaction() {
 
   useEffect(() => {
     const onPointerMove = (e: PointerEvent) => {
-      const ground = screenToGround(e.clientX, e.clientY, camera, gl.domElement)
+      const world = useEditor.getState().doc.world
+      const ground = screenToGround(e.clientX, e.clientY, camera, gl.domElement, worldHeight(world))
       if (!ground) return
       const store = useEditor.getState()
       if (store.tool !== 'select') store.setCursor(ground)

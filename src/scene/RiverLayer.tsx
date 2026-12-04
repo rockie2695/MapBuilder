@@ -4,6 +4,7 @@ import type { ThreeEvent } from '@react-three/fiber'
 import * as THREE from 'three'
 import type { River } from '../map/types'
 import { buildPath, ribbonGeometry } from '../map/geometry'
+import { worldHeight } from '../map/terrain'
 import { useEditor } from '../store/editor'
 
 export function RiverLayer() {
@@ -25,11 +26,15 @@ export function RiverLayer() {
 
 function RiverView({ river, selected }: { river: River; selected: boolean }) {
   const pointsKey = JSON.stringify(river.points)
+  const world = useEditor((s) => s.doc.world)
 
   const path = useMemo(
-    () => buildPath(river.points, river.smooth),
+    () => {
+      const height = worldHeight(world)
+      return buildPath(river.points, river.smooth).map((p) => p.setY(height(p.x, p.z)))
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [pointsKey, river.smooth],
+    [pointsKey, river.smooth, world],
   )
 
   const bank = useMemo(
@@ -67,6 +72,17 @@ function RiverView({ river, selected }: { river: River; selected: boolean }) {
     if (e.shiftKey) store.insertRiverPointAt(river.id, { x: e.point.x, z: e.point.z })
   }
 
+  // Prevent the ground from clearing the selection when clicking the river.
+  const onClick = (e: ThreeEvent<MouseEvent>) => {
+    const store = useEditor.getState()
+    if (store.tool === 'select') {
+      e.stopPropagation()
+      if (e.delta <= 4) store.setSelection({ type: 'river', id: river.id })
+    } else if (store.tool === 'road') {
+      e.stopPropagation()
+    }
+  }
+
   return (
     <group>
       <mesh geometry={bank} receiveShadow renderOrder={2}>
@@ -92,7 +108,7 @@ function RiverView({ river, selected }: { river: River; selected: boolean }) {
           polygonOffsetFactor={-2}
         />
       </mesh>
-      <mesh geometry={hit} onPointerDown={onPointerDown} renderOrder={3}>
+      <mesh geometry={hit} onPointerDown={onPointerDown} onClick={onClick} renderOrder={3}>
         <meshBasicMaterial transparent opacity={0} depthWrite={false} colorWrite={false} side={THREE.DoubleSide} />
       </mesh>
 

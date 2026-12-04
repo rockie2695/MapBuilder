@@ -11,7 +11,12 @@ export function createEmptyDoc(name = i18n.t('defaults.untitled')): MapDoc {
   return {
     version: 1,
     meta: { name, createdAt: t, updatedAt: t },
-    world: { size: WORLD_DEFAULT_SIZE, grid: WORLD_DEFAULT_GRID },
+    world: {
+      size: WORLD_DEFAULT_SIZE,
+      grid: WORLD_DEFAULT_GRID,
+      relief: 0,
+      seed: Math.floor(Math.random() * 100000) + 1,
+    },
     cities: [],
     roads: [],
     rivers: [],
@@ -21,6 +26,8 @@ export function createEmptyDoc(name = i18n.t('defaults.untitled')): MapDoc {
 
 export function createDemoDoc(): MapDoc {
   const doc = createEmptyDoc('灰烬海岸')
+  doc.world.relief = 150
+  doc.world.seed = 20261204
   doc.cities = [
     { id: 'c_harbor', name: '白港', x: -1180, z: 760, kind: 'port', size: 1.35, color: CITY_DEFAULT_COLOR.port },
     { id: 'c_forge', name: '铁炉城', x: -180, z: 180, kind: 'city', size: 1.5, color: CITY_DEFAULT_COLOR.city },

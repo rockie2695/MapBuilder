@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { Html } from '@react-three/drei'
+import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import type { ThreeEvent } from '@react-three/fiber'
 import type { City } from '../map/types'
 import { hashString, mulberry32 } from '../map/util'
+import { reliefHeight } from '../map/terrain'
 import { useEditor } from '../store/editor'
 import { beginDragTarget } from './dragState'
 
@@ -95,6 +96,7 @@ interface HouseSpec {
 export function CityLayer() {
   const cities = useEditor((s) => s.doc.cities)
   const selection = useEditor((s) => s.selection)
+  const selectedCityIds = useEditor((s) => s.selectedCityIds)
 
   return (
     <group>
@@ -102,7 +104,9 @@ export function CityLayer() {
         <CityModel
           key={city.id}
           city={city}
-          selected={selection?.type === 'city' && selection.id === city.id}
+          selected={
+            (selection?.type === 'city' && selection.id === city.id) || selectedCityIds.includes(city.id)
+          }
           preview={false}
         />
       ))}
@@ -173,7 +177,11 @@ function CityPreviewInner({
   return (
     <group ref={group}>
       <CityModel city={city} selected={false} preview />
-      <mesh rotation-x={-Math.PI / 2} position={[cursor.x, 5.2, cursor.z]} raycast={() => null}>
+      <mesh
+        rotation-x={-Math.PI / 2}
+        position={[cursor.x, reliefHeight(cursor.x, cursor.z, useEditor.getState().doc.world) + 5.2, cursor.z]}
+        raycast={() => null}
+      >
         <ringGeometry args={[36 * size * 1.3, 44 * size * 1.3, 48]} />
         <meshBasicMaterial color="#4fd1c5" transparent opacity={0.65} side={2} depthWrite={false} />
       </mesh>
@@ -192,6 +200,15 @@ function CityModel({
 }) {
   const seed = useMemo(() => hashString(city.id), [city.id])
   const houses = useMemo(() => buildHouses(seed, city.kind), [seed, city.kind])
+  const ringRef = useRef<THREE.Mesh>(null)
+
+  /* Gentle pulse on the selection ring so the active city reads at a glance. */
+  useFrame(({ clock }) => {
+    const ring = ringRef.current
+    if (!ring) return
+    const material = ring.material as THREE.MeshBasicMaterial
+    material.opacity = 0.6 + Math.sin(clock.elapsedTime * 4) * 0.28
+  })
   const roofMat = useMemo(
     () =>
       new THREE.MeshStandardMaterial({
@@ -203,24 +220,51 @@ function CityModel({
   )
   useEffect(() => () => roofMat.dispose(), [roofMat])
 
+  const world = useEditor((s) => s.doc.world)
+  const groundY = useMemo(
+    () => reliefHeight(city.x, city.z, world),
+    [city.x, city.z, world],
+  )
+
   const onPointerDown = (e: ThreeEvent<PointerEvent>) => {
     if (e.button !== 0) return
     const store = useEditor.getState()
     if (store.tool === 'select') {
       e.stopPropagation()
-      store.setSelection({ type: 'city', id: city.id })
-      beginDragTarget({ kind: 'city', id: city.id })
+      if (e.shiftKey) {
+        // Shift toggles multi-selection; drag stays disabled for that gesture.
+        store.toggleCitySelection(city.id)
+      } else {
+        store.clearCitySelection()
+        store.setSelection({ type: 'city', id: city.id })
+        beginDragTarget({ kind: 'city', id: city.id })
+      }
     } else if (store.tool === 'road') {
       e.stopPropagation()
       store.roadClick(city.id)
     }
   }
 
+  // A click landing on the city must never reach the ground: the ground's
+  // onClick would clear the selection again (select) or cancel the pending
+  // road endpoint (road tool). Drags keep the pointerdown selection.
+  const onClick = (e: ThreeEvent<MouseEvent>) => {
+    const store = useEditor.getState()
+    if (store.tool === 'select') {
+      e.stopPropagation()
+      if (e.delta > 4 || e.shiftKey) return
+      store.clearCitySelection()
+      store.setSelection({ type: 'city', id: city.id })
+    } else if (store.tool === 'road') {
+      e.stopPropagation()
+    }
+  }
+
   return (
     <>
-      <group position={[city.x, 0, city.z]} scale={city.size * 1.3}>
+      <group position={[city.x, groundY, city.z]} scale={city.size * 1.3} rotation-y={THREE.MathUtils.degToRad(city.rot ?? 0)}>
         {city.kind === 'pass' ? (
-          <PassFortress seed={seed} roofMat={roofMat} />
+          <PassFortress roofMat={roofMat} />
         ) : (
           <>
             <Plinth />
@@ -231,7 +275,7 @@ function CityModel({
 
             {city.kind === 'city' && <Keep roofMat={roofMat} />}
             {city.kind === 'town' && <Chapel roofMat={roofMat} />}
-            {city.kind === 'port' && <Harbor seed={seed} roofMat={roofMat} />}
+            {city.kind === 'port' && <Harbor roofMat={roofMat} />}
 
             {city.kind !== 'port' && <WallRing kind={city.kind} roofMat={roofMat} />}
             <CityDetails kind={city.kind} seed={seed} />
@@ -239,7 +283,7 @@ function CityModel({
         )}
 
         {!preview && (
-          <mesh position={[0, 24, 0]} onPointerDown={onPointerDown}>
+          <mesh position={[0, 24, 0]} onPointerDown={onPointerDown} onClick={onClick}>
             <sphereGeometry args={[62, 10, 10]} />
             <meshBasicMaterial transparent opacity={0} depthWrite={false} colorWrite={false} />
           </mesh>
@@ -247,22 +291,13 @@ function CityModel({
       </group>
 
       {!preview && selected && (
-        <mesh rotation-x={-Math.PI / 2} position={[city.x, 5.8, city.z]}>
+        <mesh ref={ringRef} rotation-x={-Math.PI / 2} position={[city.x, groundY + 5.8, city.z]}>
           <ringGeometry args={[38 * city.size * 1.3, 47 * city.size * 1.3, 48]} />
           <meshBasicMaterial color="#ffc23d" transparent opacity={0.9} side={THREE.DoubleSide} />
         </mesh>
       )}
 
-      {!preview && (
-        <Html
-          position={[city.x, 66 * city.size * 1.3 + 24, city.z]}
-          center
-          zIndexRange={[5, 0]}
-          style={{ pointerEvents: 'none', userSelect: 'none' }}
-        >
-          <div className={`city-label${selected ? ' is-selected' : ''}`}>{city.name}</div>
-        </Html>
-      )}
+      {/* The name label itself is drawn by the SceneLabels overlay. */}
     </>
   )
 }
@@ -642,12 +677,11 @@ function Chapel({ roofMat }: { roofMat: THREE.Material }) {
 }
 
 /** Port landmark: piers, warehouses, crane and a lighthouse. */
-function Harbor({ seed, roofMat }: { seed: number; roofMat: THREE.Material }) {
-  const rot = useMemo(() => ((hashString(`h${seed}`) % 1000) / 1000) * Math.PI * 2, [seed])
+function Harbor({ roofMat }: { roofMat: THREE.Material }) {
   const posts = useMemo(() => Array.from({ length: 6 }, (_, i) => -12 + i * 5), [])
 
   return (
-    <group position={[0, 5.4, 0]} rotation-y={rot}>
+    <group position={[0, 5.4, 0]}>
       <mesh geometry={UNIT_BOX} material={WOOD_MAT} position={[0, 1, 26]} scale={[7, 2, 26]} castShadow receiveShadow />
       <mesh geometry={UNIT_BOX} material={WOOD_MAT} position={[7, 1, 18]} scale={[5, 2, 16]} castShadow receiveShadow />
       {posts.map((x) => (
@@ -738,8 +772,7 @@ function Boat({ x, z, rot = 0, roofMat }: { x: number; z: number; rot?: number; 
 }
 
 /** Mountain pass: fortified gate with an arched opening, twin towers and wing walls. */
-function PassFortress({ seed, roofMat }: { seed: number; roofMat: THREE.Material }) {
-  const rot = useMemo(() => ((hashString(`p${seed}`) % 1000) / 1000) * Math.PI * 2, [seed])
+function PassFortress({ roofMat }: { roofMat: THREE.Material }) {
   const barracks = useMemo(
     () => [
       { x: -20, z: 13, w: 9, h: 6, d: 8, pad: 10.5 },
@@ -749,7 +782,7 @@ function PassFortress({ seed, roofMat }: { seed: number; roofMat: THREE.Material
   )
 
   return (
-    <group rotation-y={rot}>
+    <group>
       {/* road bed running through the gate */}
       <mesh geometry={UNIT_BOX} material={WALL_DARK} position={[0, 0.35, 0]} scale={[10.5, 0.7, 46]} receiveShadow />
 

@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber'
 import type { ThreeEvent } from '@react-three/fiber'
 import * as THREE from 'three'
 import type { Vec2 } from '../map/types'
+import { reliefHeight } from '../map/terrain'
 import { useEditor } from '../store/editor'
 import { beginDragTarget } from './dragState'
 
@@ -98,6 +99,7 @@ function Handle({
   onDown: () => void
 }) {
   const group = useRef<THREE.Group>(null)
+  const world = useEditor((s) => s.doc.world)
 
   useFrame(({ camera }) => {
     const node = group.current
@@ -113,7 +115,7 @@ function Handle({
   }
 
   return (
-    <group ref={group} position={[position.x, 0, position.z]}>
+    <group ref={group} position={[position.x, reliefHeight(position.x, position.z, world), position.z]}>
       <mesh position={[0, 22, 0]} onPointerDown={handleDown} castShadow>
         <sphereGeometry args={[16, 16, 16]} />
         <meshStandardMaterial

@@ -1,6 +1,7 @@
 import { Canvas } from '@react-three/fiber'
 import * as THREE from 'three'
 import { Ground } from './Ground'
+import { Underlay } from './Underlay'
 import { CityLayer, CityPreview } from './CityLayer'
 import { RoadLayer } from './RoadLayer'
 import { RoadDraft } from './RoadDraft'
@@ -12,7 +13,7 @@ import { RiverDraft } from './RiverDraft'
 import { LightingRig } from './LightingRig'
 import { CameraRig } from './CameraRig'
 import { Interaction } from './Interaction'
-import { AreaLabels } from './AreaLabels'
+import { SceneLabels } from './SceneLabels'
 import { rendererRef } from './rendererRef'
 
 export function Scene() {
@@ -36,6 +37,7 @@ export function Scene() {
       <LightingRig />
 
       <Ground />
+      <Underlay />
 
       <AreaLayer />
       <RiverLayer />
@@ -51,7 +53,7 @@ export function Scene() {
       <Interaction />
       </Canvas>
 
-      <AreaLabels />
+      <SceneLabels />
     </>
   )
 }

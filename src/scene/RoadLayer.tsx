@@ -3,6 +3,7 @@ import { Line } from '@react-three/drei'
 import type { ThreeEvent } from '@react-three/fiber'
 import type { Road, RoadKind, Vec2 } from '../map/types'
 import { buildRoadPath, ribbonGeometry, roadEndpoints } from '../map/geometry'
+import { worldHeight } from '../map/terrain'
 import { useEditor } from '../store/editor'
 
 const SURFACE: Record<RoadKind, string> = {
@@ -67,10 +68,12 @@ function RoadView({
   b: Vec2
   selected: boolean
 }) {
-  const path = useMemo(
-    () => buildRoadPath(a, road.via, b, road.smooth),
-    [a, b, road.via, road.smooth],
-  )
+  const world = useEditor((s) => s.doc.world)
+
+  const path = useMemo(() => {
+    const height = worldHeight(world)
+    return buildRoadPath(a, road.via, b, road.smooth).map((p) => p.setY(height(p.x, p.z)))
+  }, [a, b, road.via, road.smooth, world])
 
   const casing = useMemo(() => ribbonGeometry(path, road.width + 11, 1.2), [path, road.width])
   const surface = useMemo(() => ribbonGeometry(path, road.width, 1.8), [path, road.width])
@@ -92,6 +95,17 @@ function RoadView({
     if (e.shiftKey) store.insertViaAt(road.id, { x: e.point.x, z: e.point.z })
   }
 
+  // Prevent the ground from clearing the selection / cancelling a pending road end.
+  const onClick = (e: ThreeEvent<MouseEvent>) => {
+    const store = useEditor.getState()
+    if (store.tool === 'select') {
+      e.stopPropagation()
+      if (e.delta <= 4) store.setSelection({ type: 'road', id: road.id })
+    } else if (store.tool === 'road') {
+      e.stopPropagation()
+    }
+  }
+
   return (
     <group>
       <mesh geometry={surface} receiveShadow>
@@ -104,7 +118,7 @@ function RoadView({
       <mesh geometry={casing} receiveShadow>
         <meshStandardMaterial color={CASING[road.kind]} roughness={0.95} side={2} />
       </mesh>
-      <mesh geometry={hit} onPointerDown={onPointerDown}>
+      <mesh geometry={hit} onPointerDown={onPointerDown} onClick={onClick}>
         <meshBasicMaterial
           transparent
           opacity={0}

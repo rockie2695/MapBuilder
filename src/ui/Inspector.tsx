@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useEditor } from '../store/editor'
 import {
@@ -8,7 +8,11 @@ import {
   GRID_MIN,
   LIGHTING_KINDS,
   MOUNTAIN_VARIANTS,
+  RELIEF_MAX,
+  RELIEF_STEP,
   ROAD_KINDS,
+  SEASON_KINDS,
+  SHADOW_QUALITIES,
   WORLD_MAX_SIZE,
   WORLD_MIN_SIZE,
   type Area,
@@ -21,14 +25,19 @@ import {
   type RoadKind,
   type River,
   type Selection,
+  type ShadowQuality,
+  type Vec2,
 } from '../map/types'
 import { polygonArea, polygonCentroid, longestSegmentIndex, roadEndpoints } from '../map/geometry'
+import { readUnderlayImage } from '../map/image'
 import {
   AREA_KIND_KEY,
   CITY_KIND_KEY,
   LIGHTING_KEY,
   MOUNTAIN_VARIANT_KEY,
   ROAD_KIND_KEY,
+  SEASON_KEY,
+  SHADOW_QUALITY_KEY,
   areaKindLabel,
 } from '../i18n'
 import {
@@ -75,8 +84,34 @@ export function Inspector() {
 
   const lighting = useEditor((s) => s.lighting)
   const setLighting = useEditor((s) => s.setLighting)
+  const showLabels = useEditor((s) => s.showLabels)
+  const setShowLabels = useEditor((s) => s.setShowLabels)
+  const shadowQuality = useEditor((s) => s.shadowQuality)
+  const setShadowQuality = useEditor((s) => s.setShadowQuality)
+  const season = useEditor((s) => s.season)
+  const setSeason = useEditor((s) => s.setSeason)
   const focusOn = useEditor((s) => s.focusOn)
   const setSelection = useEditor((s) => s.setSelection)
+
+  const underlayInput = useRef<HTMLInputElement>(null)
+  const selectedCityIds = useEditor((s) => s.selectedCityIds)
+
+  const totals = useMemo(() => {
+    const regionArea = doc.areas.reduce((sum, area) => sum + polygonArea(area.polygon), 0)
+    const walk = (points: Vec2[]) => {
+      let len = 0
+      for (let i = 0; i < points.length - 1; i++) {
+        len += Math.hypot(points[i + 1].x - points[i].x, points[i + 1].z - points[i].z)
+      }
+      return len
+    }
+    const roadLength = doc.roads.reduce((sum, road) => {
+      const ends = roadEndpoints(road, doc.cities)
+      return ends ? sum + walk([ends.a, ...road.via, ends.b]) : sum
+    }, 0)
+    const riverLength = doc.rivers.reduce((sum, river) => sum + walk(river.points), 0)
+    return { regionArea, roadLength, riverLength }
+  }, [doc])
 
   const objectRows = useMemo(() => {
     const rows: {
@@ -179,12 +214,170 @@ export function Inspector() {
               onCommit={(grid) => useEditor.getState().setWorld({ grid })}
             />
           </div>
+          <RangeField
+            label={t('fields.relief')}
+            value={doc.world.relief ?? 0}
+            min={0}
+            max={RELIEF_MAX}
+            step={RELIEF_STEP}
+            format={(v) => `${Math.round(v)}`}
+            onChange={(relief) => useEditor.getState().setWorld({ relief })}
+          />
+          <div className="flex items-end gap-2">
+            <div className="flex-1">
+              <NumberField
+                label={t('fields.terrainSeed')}
+                value={doc.world.seed ?? 1}
+                min={1}
+                max={999999}
+                step={1}
+                onCommit={(seed) => useEditor.getState().setWorld({ seed })}
+              />
+            </div>
+            <button
+              className={panelButton}
+              onClick={() => useEditor.getState().setWorld({ seed: Math.floor(Math.random() * 999999) + 1 })}
+            >
+              {t('fields.newTerrain')}
+            </button>
+          </div>
+
+          {/* Reference image underlay */}
+          <input
+            ref={underlayInput}
+            type="file"
+            accept="image/*"
+            style={{ display: 'none' }}
+            onChange={async (e) => {
+              const file = e.target.files?.[0]
+              e.target.value = ''
+              if (!file) return
+              const url = await readUnderlayImage(file)
+              useEditor.getState().setWorld({
+                image: { url, x: 0, z: 0, w: 3000, h: 3000, rot: 0, opacity: 0.6 },
+              })
+            }}
+          />
+          {doc.world.image ? (
+            <div className="flex flex-col gap-1.5 rounded-[10px] border border-line bg-black/[0.18] p-2.5">
+              <div className="flex items-center justify-between">
+                <span className={fieldLabel}>{t('fields.underlay')}</span>
+                <button
+                  className={`${panelButton} !border-danger/30 !text-danger`}
+                  onClick={() => useEditor.getState().setWorld({ image: null })}
+                >
+                  {t('fields.underlayRemove')}
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <NumberField
+                  label="X"
+                  value={doc.world.image.x}
+                  min={-8000}
+                  max={8000}
+                  step={50}
+                  onCommit={(x) => useEditor.getState().setWorld({ image: { ...doc.world.image!, x } })}
+                />
+                <NumberField
+                  label="Z"
+                  value={doc.world.image.z}
+                  min={-8000}
+                  max={8000}
+                  step={50}
+                  onCommit={(z) => useEditor.getState().setWorld({ image: { ...doc.world.image!, z } })}
+                />
+              </div>
+              <RangeField
+                label={t('fields.underlayWidth')}
+                value={doc.world.image.w}
+                min={400}
+                max={8000}
+                step={100}
+                format={(v) => `${Math.round(v)}`}
+                onChange={(w) => useEditor.getState().setWorld({ image: { ...doc.world.image!, w } })}
+              />
+              <RangeField
+                label={t('fields.underlayHeight')}
+                value={doc.world.image.h}
+                min={400}
+                max={8000}
+                step={100}
+                format={(v) => `${Math.round(v)}`}
+                onChange={(h) => useEditor.getState().setWorld({ image: { ...doc.world.image!, h } })}
+              />
+              <RangeField
+                label={t('fields.rotate')}
+                value={doc.world.image.rot}
+                min={0}
+                max={360}
+                step={5}
+                format={(v) => `${Math.round(v)}°`}
+                onChange={(rot) => useEditor.getState().setWorld({ image: { ...doc.world.image!, rot } })}
+              />
+              <RangeField
+                label={t('fields.opacity')}
+                value={doc.world.image.opacity}
+                min={0.05}
+                max={1}
+                step={0.05}
+                format={(v) => `${Math.round(v * 100)}%`}
+                onChange={(opacity) => useEditor.getState().setWorld({ image: { ...doc.world.image!, opacity } })}
+              />
+            </div>
+          ) : (
+            <button className={panelButton} onClick={() => underlayInput.current?.click()}>
+              {t('fields.underlayImport')}
+            </button>
+          )}
           <SelectField
             label={t('fields.atmosphere')}
             value={lighting}
             options={LIGHTING_KINDS.map((kind) => ({ value: kind, label: t(LIGHTING_KEY[kind]) }))}
             onChange={(value) => setLighting(value as Lighting)}
           />
+          <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-text-warm select-none">
+            <input
+              type="checkbox"
+              className="size-[15px] accent-gold"
+              checked={showLabels}
+              onChange={(e) => setShowLabels(e.target.checked)}
+            />
+            <span>{t('fields.showLabels')}</span>
+          </label>
+          <SelectField
+            label={t('fields.shadows')}
+            value={shadowQuality}
+            options={SHADOW_QUALITIES.map((quality) => ({ value: quality, label: t(SHADOW_QUALITY_KEY[quality]) }))}
+            onChange={(value) => setShadowQuality(value as ShadowQuality)}
+          />
+          <SelectField
+            label={t('fields.season')}
+            value={season}
+            options={SEASON_KINDS.map((kind) => ({ value: kind, label: t(SEASON_KEY[kind]) }))}
+            onChange={(value) => setSeason(value as typeof season)}
+          />
+          <div className="flex gap-2">
+            <button className={panelButton} onClick={() => useEditor.getState().autoName()}>
+              {t('fields.autoName')}
+            </button>
+            <button className={panelButton} onClick={() => useEditor.getState().pasteSelection()}>
+              {t('actions.paste')}
+            </button>
+          </div>
+          {selectedCityIds.length > 0 && (
+            <div className="flex items-center justify-between gap-2 rounded-[10px] border border-gold/35 bg-gold/10 px-2.5 py-2">
+              <span className="text-[12.5px] text-gold-bright">
+                {t('inspector.multiSelected', { count: selectedCityIds.length })}
+              </span>
+              <button
+                className={`${panelButton} !border-danger/30 !text-danger`}
+                onClick={() => useEditor.getState().deleteSelectedCities()}
+              >
+                {t('inspector.multiDelete')}
+              </button>
+            </div>
+          )}
+
           <h3 className={sectionTitle}>{t('inspector.layers.title')}</h3>
           <div className="inspector-scroll flex max-h-[176px] flex-col gap-1 overflow-y-auto pr-0.5">
             {objectRows.slice(0, 24).map((row) => (
@@ -210,6 +403,11 @@ export function Inspector() {
             <Stat value={doc.roads.length} label={t('inspector.stats.roads')} />
             <Stat value={doc.rivers.length} label={t('inspector.stats.rivers')} />
             <Stat value={doc.areas.length} label={t('inspector.stats.areas')} />
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <Stat value={Math.round(totals.regionArea).toLocaleString('en-US')} label={t('inspector.stats.regionArea')} />
+            <Stat value={Math.round(totals.roadLength).toLocaleString('en-US')} label={t('inspector.stats.roadLength')} />
+            <Stat value={Math.round(totals.riverLength).toLocaleString('en-US')} label={t('inspector.stats.riverLength')} />
           </div>
           <h3 className={sectionTitle}>{t('inspector.tipsTitle')}</h3>
           <ul className="m-0 flex flex-col gap-1.5 pl-4 text-xs leading-relaxed text-muted">
@@ -248,7 +446,7 @@ export function Inspector() {
   )
 }
 
-function Stat({ value, label }: { value: number; label: string }) {
+function Stat({ value, label }: { value: number | string; label: string }) {
   return (
     <div className="flex flex-col items-center gap-0.5 rounded-[10px] border border-line bg-black/[0.22] px-1 py-2.5">
       <b className="text-lg text-gold-bright tabular-nums">{value}</b>
@@ -288,9 +486,21 @@ function CityPanel({ city }: { city: City }) {
         onChange={(size) => patchLive(city.id, { size })}
       />
       <ColorField label={t('fields.color')} value={city.color} onChange={(color) => patchLive(city.id, { color })} />
+      <RangeField
+        label={t('fields.rotate')}
+        value={city.rot ?? 0}
+        min={0}
+        max={360}
+        step={5}
+        format={(v) => `${Math.round(v)}°`}
+        onChange={(rot) => patchLive(city.id, { rot })}
+      />
       <div className={metaLine}>
         X {Math.round(city.x)} · Z {Math.round(city.z)}
       </div>
+      <button className={panelButton} onClick={() => useEditor.getState().copySelection()}>
+        {t('actions.copy')}
+      </button>
       <button className={dangerButton} onClick={remove}>
         {t('inspector.city.remove')}
       </button>
@@ -361,6 +571,9 @@ function RoadPanel({ road }: { road: Road }) {
         {t('inspector.road.addMidpoint')}
       </button>
       <p className={hintBox}>{t('inspector.road.hint')}</p>
+      <button className={panelButton} onClick={() => useEditor.getState().copySelection()}>
+        {t('actions.copy')}
+      </button>
       <button className={dangerButton} onClick={remove}>
         {t('inspector.road.remove')}
       </button>
@@ -422,6 +635,9 @@ function RiverPanel({ river }: { river: River }) {
         {t('inspector.river.addMidpoint')}
       </button>
       <p className={hintBox}>{t('inspector.river.hint')}</p>
+      <button className={panelButton} onClick={() => useEditor.getState().copySelection()}>
+        {t('actions.copy')}
+      </button>
       <button className={dangerButton} onClick={remove}>
         {t('inspector.river.remove')}
       </button>
@@ -468,6 +684,20 @@ function AreaPanel({ area }: { area: Area }) {
         />
         <span>{t('fields.rounded')}</span>
       </label>
+      <div className="flex flex-col gap-1.5">
+        <span className={fieldLabel}>{t('fields.shape')}</span>
+        <div className="flex gap-1.5">
+          <button className={panelButton} onClick={() => useEditor.getState().shapeArea(area.id, 'rect')}>
+            {t('fields.shapeRect')}
+          </button>
+          <button className={panelButton} onClick={() => useEditor.getState().shapeArea(area.id, 'hex')}>
+            {t('fields.shapeHex')}
+          </button>
+          <button className={panelButton} onClick={() => useEditor.getState().shapeArea(area.id, 'circle')}>
+            {t('fields.shapeCircle')}
+          </button>
+        </div>
+      </div>
       {area.kind !== 'territory' && (
         <RangeField
           label={t('fields.density')}

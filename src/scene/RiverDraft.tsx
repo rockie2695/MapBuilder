@@ -4,6 +4,7 @@ import type { ThreeEvent } from '@react-three/fiber'
 import type { Vec2 } from '../map/types'
 import { RIVER_DEFAULT_COLOR, RIVER_DEFAULT_WIDTH } from '../map/types'
 import { buildPath, ribbonGeometry } from '../map/geometry'
+import { reliefHeight } from '../map/terrain'
 import { useEditor } from '../store/editor'
 
 /** Live preview while placing river points. */
@@ -15,16 +16,20 @@ export function RiverDraft() {
 
 function RiverDraftInner({ draft }: { draft: Vec2[] }) {
   const cursor = useEditor((s) => s.cursor)
+  const world = useEditor((s) => s.doc.world)
 
   const points = useMemo<Vec2[]>(() => [...draft, cursor], [draft, cursor])
 
-  const path = useMemo(() => buildPath(points, true), [points])
+  const path = useMemo(
+    () => buildPath(points, true).map((p) => p.setY(reliefHeight(p.x, p.z, world))),
+    [points, world],
+  )
 
   const preview = useMemo(() => ribbonGeometry(path, RIVER_DEFAULT_WIDTH, 1.2), [path])
   useEffect(() => () => preview.dispose(), [preview])
 
   const linePoints = useMemo<[number, number, number][]>(
-    () => path.map((p) => [p.x, 1.6, p.z]),
+    () => path.map((p) => [p.x, p.y, p.z]),
     [path],
   )
 
@@ -60,7 +65,7 @@ function RiverDraftInner({ draft }: { draft: Vec2[] }) {
       {draft.map((p, i) => (
         <mesh
           key={i}
-          position={[p.x, 1.7, p.z]}
+          position={[p.x, reliefHeight(p.x, p.z, world) + 1.7, p.z]}
           renderOrder={4}
           onPointerDown={i === 0 && draft.length >= 2 ? closeOnFirst : undefined}
         >

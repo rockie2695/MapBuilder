@@ -16,6 +16,7 @@ const citySchema = z.object({
   kind: z.enum(['city', 'town', 'port', 'pass']),
   size: z.number().min(0.2).max(4),
   color: z.string(),
+  rot: z.number().finite().min(0).max(360).default(0),
 })
 
 const roadSchema = z
@@ -62,6 +63,16 @@ const areaSchema = z.object({
   rounded: z.boolean().default(false),
 })
 
+const underlaySchema = z.object({
+  url: z.string(),
+  x: z.number().finite(),
+  z: z.number().finite(),
+  w: z.number().positive(),
+  h: z.number().positive(),
+  rot: z.number().finite().default(0),
+  opacity: z.number().min(0.05).max(1).default(0.6),
+})
+
 export const mapDocSchema = z.object({
   version: z.literal(1),
   meta: z.object({
@@ -72,6 +83,9 @@ export const mapDocSchema = z.object({
   world: z.object({
     size: z.number().positive(),
     grid: z.number().positive().default(WORLD_DEFAULT_GRID),
+    relief: z.number().min(0).max(1200).default(0),
+    seed: z.number().finite().default(1),
+    image: underlaySchema.optional(),
   }),
   cities: z.array(citySchema),
   roads: z.array(roadSchema),

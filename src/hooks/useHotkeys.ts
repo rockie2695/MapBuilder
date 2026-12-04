@@ -29,11 +29,22 @@ export function useHotkeys(): void {
         store.redo()
         return
       }
+      if (mod && e.key.toLowerCase() === 'c') {
+        e.preventDefault()
+        store.copySelection()
+        return
+      }
+      if (mod && e.key.toLowerCase() === 'v') {
+        e.preventDefault()
+        store.pasteSelection()
+        return
+      }
 
       if (e.key === 'Escape') {
         store.cancelDraft()
         store.setRoadStart(null)
         store.setSelection(null)
+        store.clearCitySelection()
         store.setInspectorOpen(false)
         return
       }
@@ -45,6 +56,7 @@ export function useHotkeys(): void {
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault()
         if (store.activeHandle) store.deleteActiveHandle()
+        else if (store.selectedCityIds.length) store.deleteSelectedCities()
         else store.deleteSelection()
         return
       }

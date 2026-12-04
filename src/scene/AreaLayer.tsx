@@ -3,6 +3,7 @@ import { Line } from '@react-three/drei'
 import type { ThreeEvent } from '@react-three/fiber'
 import type { Area, AreaKind } from '../map/types'
 import { areaHoleOutlines, areaOutline, polygonCentroid, shapeGeometryFromPolygon } from '../map/geometry'
+import { worldHeight } from '../map/terrain'
 import { useEditor } from '../store/editor'
 import { Forest, Grass, Mountain } from './Vegetation'
 import { Farm } from './Farm'
@@ -37,39 +38,51 @@ export function AreaLayer() {
 function AreaView({ area, selected }: { area: Area; selected: boolean }) {
   const polyKey = JSON.stringify(area.polygon)
   const holesKey = JSON.stringify(area.holes)
+  const world = useEditor((s) => s.doc.world)
 
   const geometry = useMemo(
-    () => shapeGeometryFromPolygon(areaOutline(area), areaHoleOutlines(area)),
+    () => {
+      const geo = shapeGeometryFromPolygon(areaOutline(area), areaHoleOutlines(area))
+      const height = worldHeight(world)
+      const pos = geo.attributes.position
+      for (let i = 0; i < pos.count; i++) {
+        pos.setY(i, pos.getY(i) + height(pos.getX(i), pos.getZ(i)))
+      }
+      geo.computeVertexNormals()
+      return geo
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [polyKey, holesKey, area.rounded],
+    [polyKey, holesKey, area.rounded, world],
   )
   useEffect(() => () => geometry.dispose(), [geometry])
 
   const border = useMemo<[number, number, number][]>(() => {
     const outline = areaOutline(area)
-    const pts: [number, number, number][] = outline.map((p) => [p.x, 0.9, p.z])
+    const height = worldHeight(world)
+    const pts: [number, number, number][] = outline.map((p) => [p.x, height(p.x, p.z) + 0.9, p.z])
     if (outline.length) {
       const first = outline[0]
-      pts.push([first.x, 0.9, first.z])
+      pts.push([first.x, height(first.x, first.z) + 0.9, first.z])
     }
     return pts
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [polyKey, area.rounded])
+  }, [polyKey, area.rounded, world])
 
   const innerBorder = useMemo<[number, number, number][]>(() => {
     if (area.kind !== 'territory') return []
     const outline = areaOutline(area)
     if (outline.length < 3) return []
     const center = polygonCentroid(outline)
+    const height = worldHeight(world)
     const pts = outline.map<[number, number, number]>((p) => [
       center.x + (p.x - center.x) * 0.968,
-      1.05,
+      height(center.x + (p.x - center.x) * 0.968, center.z + (p.z - center.z) * 0.968) + 1.05,
       center.z + (p.z - center.z) * 0.968,
     ])
     pts.push(pts[0])
     return pts
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [polyKey, area.rounded, area.kind])
+  }, [polyKey, area.rounded, area.kind, world])
 
   const borderColor = area.kind === 'territory' ? area.color : BORDER[area.kind]
 
@@ -81,10 +94,21 @@ function AreaView({ area, selected }: { area: Area; selected: boolean }) {
     store.setSelection({ type: 'area', id: area.id })
   }
 
+  // Keep clicks that land on the fill from clearing the selection via the ground.
+  const onClick = (e: ThreeEvent<MouseEvent>) => {
+    const store = useEditor.getState()
+    if (store.tool === 'select') {
+      e.stopPropagation()
+      if (e.delta <= 4) store.setSelection({ type: 'area', id: area.id })
+    } else if (store.tool === 'road') {
+      e.stopPropagation()
+    }
+  }
+
   return (
     <>
       <group>
-        <mesh geometry={geometry} position={[0, 0.5, 0]} renderOrder={1} onPointerDown={onPointerDown}>
+        <mesh geometry={geometry} position={[0, 0.5, 0]} renderOrder={1} onPointerDown={onPointerDown} onClick={onClick}>
           <meshStandardMaterial
             color={area.color}
             roughness={area.kind === 'water' ? 0.25 : 0.95}

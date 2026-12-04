@@ -104,6 +104,19 @@ export const LIGHTING_KEY = {
   night: 'lighting.night',
 } as const
 
+export const SHADOW_QUALITY_KEY = {
+  off: 'shadowQuality.off',
+  low: 'shadowQuality.low',
+  high: 'shadowQuality.high',
+} as const
+
+export const SEASON_KEY = {
+  spring: 'season.spring',
+  summer: 'season.summer',
+  autumn: 'season.autumn',
+  winter: 'season.winter',
+} as const
+
 export function toolLabel(tool: Tool): string {
   return i18n.t(TOOL_KEY[tool])
 }
