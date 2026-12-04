@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import i18n from '../i18n'
 import type { MapDoc } from './types'
+import { WORLD_DEFAULT_GRID } from './types'
 
 const vec2 = z.object({
   x: z.number().finite(),
@@ -12,20 +13,31 @@ const citySchema = z.object({
   name: z.string(),
   x: z.number().finite(),
   z: z.number().finite(),
-  kind: z.enum(['city', 'town', 'port']),
+  kind: z.enum(['city', 'town', 'port', 'pass']),
   size: z.number().min(0.2).max(4),
   color: z.string(),
 })
 
-const roadSchema = z.object({
-  id: z.string().min(1),
-  a: z.string().min(1),
-  b: z.string().min(1),
-  via: z.array(vec2),
-  kind: z.enum(['land', 'sea', 'rail']),
-  width: z.number().min(1).max(200),
-  smooth: z.boolean(),
-})
+const roadSchema = z
+  .object({
+    id: z.string().min(1),
+    a: z.string().min(1).nullable().default(null),
+    b: z.string().min(1).nullable().default(null),
+    start: vec2.optional(),
+    end: vec2.optional(),
+    via: z.array(vec2),
+    kind: z.enum(['land', 'sea', 'rail']),
+    width: z.number().min(1).max(200),
+    smooth: z.boolean(),
+  })
+  .superRefine((road, ctx) => {
+    if (!road.a && !road.start) {
+      ctx.addIssue({ code: 'custom', path: ['start'], message: 'A free start point is required when the road has no start city.' })
+    }
+    if (!road.b && !road.end) {
+      ctx.addIssue({ code: 'custom', path: ['end'], message: 'A free end point is required when the road has no end city.' })
+    }
+  })
 
 const riverSchema = z.object({
   id: z.string().min(1),
@@ -40,12 +52,14 @@ const riverSchema = z.object({
 const areaSchema = z.object({
   id: z.string().min(1),
   name: z.string(),
-  kind: z.enum(['forest', 'mountain', 'water', 'desert', 'grass']),
+  kind: z.enum(['forest', 'mountain', 'water', 'desert', 'grass', 'farm', 'territory']),
   polygon: z.array(vec2).min(3),
   holes: z.array(z.array(vec2)).default([]),
   density: z.number().min(0).max(1),
   color: z.string(),
   opacity: z.number().min(0.05).max(1),
+  variant: z.enum(['snow', 'forest', 'grass', 'barren']).optional(),
+  rounded: z.boolean().default(false),
 })
 
 export const mapDocSchema = z.object({
@@ -55,7 +69,10 @@ export const mapDocSchema = z.object({
     createdAt: z.string(),
     updatedAt: z.string(),
   }),
-  world: z.object({ size: z.number().positive() }),
+  world: z.object({
+    size: z.number().positive(),
+    grid: z.number().positive().default(WORLD_DEFAULT_GRID),
+  }),
   cities: z.array(citySchema),
   roads: z.array(roadSchema),
   rivers: z.array(riverSchema).default([]),
@@ -75,7 +92,10 @@ export function parseMapDoc(input: unknown): MapDoc {
   const doc = result.data as MapDoc
   const cityIds = new Set(doc.cities.map((c) => c.id))
   for (const road of doc.roads) {
-    if (!cityIds.has(road.a) || !cityIds.has(road.b)) {
+    if (road.a && !cityIds.has(road.a)) {
+      throw new Error(i18n.t('errors.missingCity', { id: road.id }))
+    }
+    if (road.b && !cityIds.has(road.b)) {
       throw new Error(i18n.t('errors.missingCity', { id: road.id }))
     }
   }

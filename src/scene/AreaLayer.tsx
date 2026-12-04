@@ -2,9 +2,10 @@ import { useEffect, useMemo } from 'react'
 import { Line } from '@react-three/drei'
 import type { ThreeEvent } from '@react-three/fiber'
 import type { Area, AreaKind } from '../map/types'
-import { shapeGeometryFromPolygon } from '../map/geometry'
+import { areaHoleOutlines, areaOutline, polygonCentroid, shapeGeometryFromPolygon } from '../map/geometry'
 import { useEditor } from '../store/editor'
 import { Forest, Grass, Mountain } from './Vegetation'
+import { Farm } from './Farm'
 
 const BORDER: Record<AreaKind, string> = {
   forest: '#2b4730',
@@ -12,6 +13,8 @@ const BORDER: Record<AreaKind, string> = {
   water: '#2f5d78',
   desert: '#8a6d3b',
   grass: '#5d6b35',
+  farm: '#7a6533',
+  territory: '#a4473f',
 }
 
 export function AreaLayer() {
@@ -36,21 +39,39 @@ function AreaView({ area, selected }: { area: Area; selected: boolean }) {
   const holesKey = JSON.stringify(area.holes)
 
   const geometry = useMemo(
-    () => shapeGeometryFromPolygon(area.polygon, area.holes),
+    () => shapeGeometryFromPolygon(areaOutline(area), areaHoleOutlines(area)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [polyKey, holesKey],
+    [polyKey, holesKey, area.rounded],
   )
   useEffect(() => () => geometry.dispose(), [geometry])
 
   const border = useMemo<[number, number, number][]>(() => {
-    const pts: [number, number, number][] = area.polygon.map((p) => [p.x, 0.9, p.z])
-    if (area.polygon.length) {
-      const first = area.polygon[0]
+    const outline = areaOutline(area)
+    const pts: [number, number, number][] = outline.map((p) => [p.x, 0.9, p.z])
+    if (outline.length) {
+      const first = outline[0]
       pts.push([first.x, 0.9, first.z])
     }
     return pts
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [polyKey])
+  }, [polyKey, area.rounded])
+
+  const innerBorder = useMemo<[number, number, number][]>(() => {
+    if (area.kind !== 'territory') return []
+    const outline = areaOutline(area)
+    if (outline.length < 3) return []
+    const center = polygonCentroid(outline)
+    const pts = outline.map<[number, number, number]>((p) => [
+      center.x + (p.x - center.x) * 0.968,
+      1.05,
+      center.z + (p.z - center.z) * 0.968,
+    ])
+    pts.push(pts[0])
+    return pts
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [polyKey, area.rounded, area.kind])
+
+  const borderColor = area.kind === 'territory' ? area.color : BORDER[area.kind]
 
   const onPointerDown = (e: ThreeEvent<PointerEvent>) => {
     if (e.button !== 0) return
@@ -61,33 +82,50 @@ function AreaView({ area, selected }: { area: Area; selected: boolean }) {
   }
 
   return (
-    <group>
-      <mesh geometry={geometry} position={[0, 0.5, 0]} renderOrder={1} onPointerDown={onPointerDown}>
-        <meshStandardMaterial
-          color={area.color}
-          roughness={area.kind === 'water' ? 0.25 : 0.95}
-          metalness={area.kind === 'water' ? 0.05 : 0}
-          transparent
-          opacity={area.opacity}
-          depthWrite={false}
-          side={2}
-          polygonOffset
-          polygonOffsetFactor={-2}
-        />
-      </mesh>
+    <>
+      <group>
+        <mesh geometry={geometry} position={[0, 0.5, 0]} renderOrder={1} onPointerDown={onPointerDown}>
+          <meshStandardMaterial
+            color={area.color}
+            roughness={area.kind === 'water' ? 0.25 : 0.95}
+            metalness={area.kind === 'water' ? 0.05 : 0}
+            transparent
+            opacity={area.opacity}
+            depthWrite={false}
+            side={2}
+            polygonOffset
+            polygonOffsetFactor={-2}
+          />
+        </mesh>
 
       <Line
         points={border}
-        color={selected ? '#ffb703' : BORDER[area.kind]}
-        lineWidth={selected ? 2.6 : 1.6}
+        color={selected ? '#ffb703' : borderColor}
+        lineWidth={selected ? 2.6 : area.kind === 'territory' ? 2.4 : 1.6}
         transparent
-        opacity={selected ? 1 : 0.75}
+        opacity={selected ? 1 : area.kind === 'territory' ? 0.95 : 0.75}
         renderOrder={2}
       />
 
+      {innerBorder.length > 0 && (
+        <Line
+          points={innerBorder}
+          color={selected ? '#ffe7a3' : borderColor}
+          lineWidth={1.2}
+          dashed
+          dashSize={30}
+          gapSize={20}
+          transparent
+          opacity={0.75}
+          renderOrder={2}
+        />
+      )}
+
+      {area.kind === 'farm' && <Farm area={area} />}
       {area.kind === 'forest' && <Forest area={area} />}
       {area.kind === 'mountain' && <Mountain area={area} />}
       {area.kind === 'grass' && <Grass area={area} />}
-    </group>
+      </group>
+    </>
   )
 }

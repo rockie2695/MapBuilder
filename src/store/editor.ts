@@ -1,17 +1,35 @@
 import { create } from 'zustand'
 import i18n, { areaKindLabel } from '../i18n'
-import type { Area, AreaKind, City, MapDoc, River, Selection, Tool, Vec2 } from '../map/types'
+import type {
+  Area,
+  AreaKind,
+  City,
+  CityKind,
+  Lighting,
+  MapDoc,
+  MountainVariant,
+  River,
+  RoadKind,
+  Selection,
+  Tool,
+  Vec2,
+} from '../map/types'
 import {
   AREA_DEFAULT_COLOR,
   AREA_DEFAULT_DENSITY,
   AREA_DEFAULT_OPACITY,
+  CITY_DEFAULT_COLOR,
+  GRID_MAX,
+  GRID_MIN,
   RIVER_DEFAULT_COLOR,
   RIVER_DEFAULT_OPACITY,
   RIVER_DEFAULT_WIDTH,
+  WORLD_MAX_SIZE,
+  WORLD_MIN_SIZE,
 } from '../map/types'
-import { nearestSegmentIndex } from '../map/geometry'
+import { nearestSegmentIndex, roadEndpoints } from '../map/geometry'
 import { parseMapDoc } from '../map/schema'
-import { uid } from '../map/util'
+import { uid, clamp } from '../map/util'
 import { createDemoDoc, createEmptyDoc } from '../map/demo'
 
 const HISTORY_LIMIT = 60
@@ -25,39 +43,79 @@ export interface ActiveHandle {
   index: number
 }
 
+export type RoadStart = { kind: 'city'; id: string } | { kind: 'point'; point: Vec2 }
+
 interface EditorState {
   doc: MapDoc
   tool: Tool
   areaKind: AreaKind
   selection: Selection
   activeHandle: ActiveHandle | null
-  roadStart: string | null
+  roadStart: RoadStart | null
   draft: Vec2[] | null
   riverDraft: Vec2[] | null
   cursor: Vec2
+  lighting: Lighting
   viewDist: number
   viewResetToken: number
+  focusRequest: { x: number; z: number; token: number } | null
   undoStack: MapDoc[]
   redoStack: MapDoc[]
 
+  /* new-object defaults (tool options) */
+  cityKind: CityKind
+  citySize: number
+  cityColor: string
+  roadKind: RoadKind
+  roadWidth: number
+  roadSmooth: boolean
+  riverWidth: number
+  riverOpacity: number
+  riverSmooth: boolean
+  areaRounded: boolean
+  areaColor: string
+  mountainVariant: MountainVariant
+
+  /* UI */
+  inspectorOpen: boolean
+
   /* view / mode */
   setTool: (tool: Tool) => void
+  toggleTool: (tool: Tool) => void
   setAreaKind: (kind: AreaKind) => void
   setSelection: (selection: Selection) => void
   setActiveHandle: (handle: ActiveHandle | null) => void
   setCursor: (cursor: Vec2) => void
-  setRoadStart: (id: string | null) => void
+  setRoadStart: (start: RoadStart | null) => void
   setViewDist: (d: number) => void
+  setLighting: (lighting: Lighting) => void
+  focusOn: (x: number, z: number) => void
   resetView: () => void
+  setInspectorOpen: (open: boolean) => void
+
+  setCityKind: (kind: CityKind) => void
+  setCitySize: (size: number) => void
+  setCityColor: (color: string) => void
+  setRoadKind: (kind: RoadKind) => void
+  setRoadWidth: (width: number) => void
+  setRoadSmooth: (smooth: boolean) => void
+  setRiverWidth: (width: number) => void
+  setRiverOpacity: (opacity: number) => void
+  setRiverSmooth: (smooth: boolean) => void
+  setAreaRounded: (rounded: boolean) => void
+  setAreaColor: (color: string) => void
+  setMountainVariant: (variant: MountainVariant) => void
 
   /* doc */
   setDocName: (name: string) => void
+  setWorld: (patch: Partial<MapDoc['world']>) => void
   addCity: (p: Vec2) => void
   patchCity: (id: string, patch: Partial<City>) => void
   patchCityLive: (id: string, patch: Partial<City>) => void
   moveCityLive: (id: string, x: number, z: number) => void
 
   roadClick: (cityId: string) => void
+  roadClickGround: (p: Vec2) => void
   patchRoad: (id: string, patch: Partial<MapDoc['roads'][number]>) => void
   patchRoadLive: (id: string, patch: Partial<MapDoc['roads'][number]>) => void
   insertViaAt: (roadId: string, p: Vec2) => void
@@ -141,6 +199,30 @@ export const useEditor = create<EditorState>()((set, get) => {
     })
   }
 
+  const createRoad = (
+    a: string | null,
+    b: string | null,
+    start: Vec2 | undefined,
+    end: Vec2 | undefined,
+  ) => {
+    const id = uid('r')
+    const st = get()
+    commit((doc) => {
+      doc.roads.push({
+        id,
+        a,
+        b,
+        start,
+        end,
+        via: [],
+        kind: st.roadKind,
+        width: st.roadWidth,
+        smooth: st.roadSmooth,
+      })
+    })
+    set({ roadStart: null, selection: { type: 'road', id } })
+  }
+
   return {
     doc: fromStorage(),
     tool: 'select',
@@ -151,41 +233,88 @@ export const useEditor = create<EditorState>()((set, get) => {
     draft: null,
     riverDraft: null,
     cursor: { x: 0, z: 0 },
+    lighting: 'day',
     viewDist: 4700,
     viewResetToken: 0,
+    focusRequest: null,
     undoStack: [],
     redoStack: [],
 
+    cityKind: 'city',
+    citySize: 1,
+    cityColor: CITY_DEFAULT_COLOR.city,
+    roadKind: 'land',
+    roadWidth: 16,
+    roadSmooth: true,
+    riverWidth: RIVER_DEFAULT_WIDTH,
+    riverOpacity: RIVER_DEFAULT_OPACITY,
+    riverSmooth: true,
+    areaRounded: false,
+    areaColor: AREA_DEFAULT_COLOR.forest,
+    mountainVariant: 'snow',
+    inspectorOpen: false,
+
     setTool: (tool) =>
-      set({
+      set((s) => ({
         tool,
         roadStart: null,
         draft: null,
         riverDraft: null,
         activeHandle: null,
-        selection: tool === 'select' ? get().selection : null,
-      }),
-    setAreaKind: (areaKind) => set({ areaKind }),
+        selection: tool === 'select' ? s.selection : null,
+      })),
+    toggleTool: (tool) => {
+      const current = get().tool
+      get().setTool(current === tool && tool !== 'select' ? 'select' : tool)
+    },
+    setAreaKind: (areaKind) => set({ areaKind, areaColor: AREA_DEFAULT_COLOR[areaKind] }),
     setSelection: (selection) => set({ selection, activeHandle: null }),
     setActiveHandle: (activeHandle) => set({ activeHandle }),
     setCursor: (cursor) => set({ cursor }),
     setRoadStart: (roadStart) => set({ roadStart }),
     setViewDist: (viewDist) => set({ viewDist }),
+    setLighting: (lighting) => set({ lighting }),
+    focusOn: (x, z) =>
+      set((s) => ({ focusRequest: { x: Math.round(x), z: Math.round(z), token: s.focusRequest ? s.focusRequest.token + 1 : 1 } })),
     resetView: () => set((s) => ({ viewResetToken: s.viewResetToken + 1 })),
+    setInspectorOpen: (inspectorOpen) => set({ inspectorOpen }),
+
+    setCityKind: (cityKind) => set({ cityKind, cityColor: CITY_DEFAULT_COLOR[cityKind] }),
+    setCitySize: (citySize) => set({ citySize }),
+    setCityColor: (cityColor) => set({ cityColor }),
+    setRoadKind: (roadKind) => set({ roadKind }),
+    setRoadWidth: (roadWidth) => set({ roadWidth }),
+    setRoadSmooth: (roadSmooth) => set({ roadSmooth }),
+    setRiverWidth: (riverWidth) => set({ riverWidth }),
+    setRiverOpacity: (riverOpacity) => set({ riverOpacity }),
+    setRiverSmooth: (riverSmooth) => set({ riverSmooth }),
+    setAreaRounded: (areaRounded) => set({ areaRounded }),
+    setAreaColor: (areaColor) => set({ areaColor }),
+    setMountainVariant: (mountainVariant) => set({ mountainVariant }),
+
     setDocName: (name) => commit((d) => { d.meta.name = name }),
+    setWorld: (patch) => commit((d) => {
+      if (patch.size !== undefined) {
+        d.world.size = Math.round(clamp(patch.size, WORLD_MIN_SIZE, WORLD_MAX_SIZE))
+      }
+      if (patch.grid !== undefined) {
+        d.world.grid = Math.round(clamp(patch.grid, GRID_MIN, GRID_MAX))
+      }
+    }),
 
     addCity: (p) => {
       const id = uid('c')
-      const index = get().doc.cities.length + 1
+      const st = get()
+      const index = st.doc.cities.length + 1
       commit((doc) => {
         doc.cities.push({
           id,
           name: i18n.t('defaults.city', { n: index }),
           x: Math.round(p.x),
           z: Math.round(p.z),
-          kind: 'city',
-          size: 1,
-          color: '#f6e7c5',
+          kind: st.cityKind,
+          size: st.citySize,
+          color: st.cityColor,
         })
       })
       set({ selection: { type: 'city', id } })
@@ -209,34 +338,54 @@ export const useEditor = create<EditorState>()((set, get) => {
     roadClick: (cityId) => {
       const { roadStart, doc } = get()
       if (!roadStart) {
-        set({ roadStart: cityId })
+        set({ roadStart: { kind: 'city', id: cityId } })
         return
       }
-      if (roadStart === cityId) {
+      if (roadStart.kind === 'city' && roadStart.id === cityId) {
         set({ roadStart: null })
         return
       }
-      const existing = doc.roads.find(
-        (r) => (r.a === roadStart && r.b === cityId) || (r.a === cityId && r.b === roadStart),
-      )
-      if (existing) {
-        set({ roadStart: null, selection: { type: 'road', id: existing.id } })
+      if (roadStart.kind === 'city') {
+        const existing = doc.roads.find(
+          (r) =>
+            (r.a === roadStart.id && r.b === cityId) ||
+            (r.a === cityId && r.b === roadStart.id),
+        )
+        if (existing) {
+          set({ roadStart: null, selection: { type: 'road', id: existing.id } })
+          return
+        }
+        createRoad(roadStart.id, cityId, undefined, undefined)
         return
       }
-      const id = uid('r')
-      const from = roadStart
-      commit((d) => {
-        d.roads.push({
-          id,
-          a: from,
-          b: cityId,
-          via: [],
-          kind: 'land',
-          width: 16,
-          smooth: true,
-        })
-      })
-      set({ roadStart: null, selection: { type: 'road', id } })
+
+      const city = doc.cities.find((c) => c.id === cityId)
+      if (!city) return
+      createRoad(null, cityId, roadStart.point, undefined)
+    },
+    roadClickGround: (p) => {
+      const { roadStart, doc } = get()
+      const point = { x: Math.round(p.x), z: Math.round(p.z) }
+      if (!roadStart) {
+        set({ roadStart: { kind: 'point', point } })
+        return
+      }
+      const start = roadStart.kind === 'city'
+        ? doc.cities.find((c) => c.id === roadStart.id)
+        : roadStart.point
+      if (!start) {
+        set({ roadStart: null })
+        return
+      }
+      if (Math.hypot(point.x - start.x, point.z - start.z) < 8) {
+        set({ roadStart: null })
+        return
+      }
+      if (roadStart.kind === 'city') {
+        createRoad(roadStart.id, null, undefined, point)
+      } else {
+        createRoad(null, null, roadStart.point, point)
+      }
     },
     patchRoad: (id, patch) => commit((doc) => {
       const road = doc.roads.find((r) => r.id === id)
@@ -249,10 +398,9 @@ export const useEditor = create<EditorState>()((set, get) => {
     insertViaAt: (roadId, p) => commit((doc) => {
       const road = doc.roads.find((r) => r.id === roadId)
       if (!road) return
-      const a = doc.cities.find((c) => c.id === road.a)
-      const b = doc.cities.find((c) => c.id === road.b)
-      if (!a || !b) return
-      const anchors = [a, ...road.via, b]
+      const ends = roadEndpoints(road, doc.cities)
+      if (!ends) return
+      const anchors = [ends.a, ...road.via, ends.b]
       const index = nearestSegmentIndex(anchors, p)
       road.via.splice(index, 0, { x: Math.round(p.x), z: Math.round(p.z) })
     }),
@@ -289,10 +437,10 @@ export const useEditor = create<EditorState>()((set, get) => {
           id,
           name: i18n.t('defaults.river', { n }),
           points,
-          width: RIVER_DEFAULT_WIDTH,
+          width: st.riverWidth,
           color: RIVER_DEFAULT_COLOR,
-          opacity: RIVER_DEFAULT_OPACITY,
-          smooth: true,
+          opacity: st.riverOpacity,
+          smooth: st.riverSmooth,
         })
       })
       set({ riverDraft: null, selection: { type: 'river', id } })
@@ -344,8 +492,7 @@ export const useEditor = create<EditorState>()((set, get) => {
     closeDraft: () => {
       const st = get()
       const source = st.draft
-      const cleaned = source ? cleanedPath(source) : []
-      const points = cleaned.length > 3 ? cleaned : cleaned
+      const points = source ? cleanedPath(source) : []
       if (points.length < 3) {
         set({ draft: null })
         return
@@ -361,8 +508,10 @@ export const useEditor = create<EditorState>()((set, get) => {
           polygon: points,
           holes: [],
           density: AREA_DEFAULT_DENSITY[kind],
-          color: AREA_DEFAULT_COLOR[kind],
+          color: st.areaColor,
           opacity: AREA_DEFAULT_OPACITY[kind],
+          variant: kind === 'mountain' ? st.mountainVariant : undefined,
+          rounded: st.areaRounded,
         })
       })
       set({ draft: null, selection: { type: 'area', id } })
@@ -403,8 +552,20 @@ export const useEditor = create<EditorState>()((set, get) => {
       if (!selection) return
       commit((doc) => {
         if (selection.type === 'city') {
+          const city = doc.cities.find((c) => c.id === selection.id)
+          if (city) {
+            for (const road of doc.roads) {
+              if (road.a === city.id) {
+                road.a = null
+                road.start = { x: city.x, z: city.z }
+              }
+              if (road.b === city.id) {
+                road.b = null
+                road.end = { x: city.x, z: city.z }
+              }
+            }
+          }
           doc.cities = doc.cities.filter((c) => c.id !== selection.id)
-          doc.roads = doc.roads.filter((r) => r.a !== selection.id && r.b !== selection.id)
         } else if (selection.type === 'road') {
           doc.roads = doc.roads.filter((r) => r.id !== selection.id)
         } else if (selection.type === 'river') {
@@ -461,6 +622,7 @@ export const useEditor = create<EditorState>()((set, get) => {
       activeHandle: null,
       undoStack: [...s.undoStack, s.doc],
       redoStack: [],
+      inspectorOpen: false,
     })),
     loadDoc: (doc) => set((s) => ({
       doc,
@@ -471,6 +633,7 @@ export const useEditor = create<EditorState>()((set, get) => {
       activeHandle: null,
       undoStack: [...s.undoStack, s.doc],
       redoStack: [],
+      inspectorOpen: false,
     })),
     importJson: (text) => {
       const doc = parseMapDoc(JSON.parse(text))

@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { Html } from '@react-three/drei'
 import * as THREE from 'three'
 import type { ThreeEvent } from '@react-three/fiber'
@@ -7,25 +7,89 @@ import { hashString, mulberry32 } from '../map/util'
 import { useEditor } from '../store/editor'
 import { beginDragTarget } from './dragState'
 
-const PLINTH_MAT = new THREE.MeshStandardMaterial({ color: '#9a8464', roughness: 0.92 })
-const WALL_STONE = new THREE.MeshStandardMaterial({ color: '#b3a488', roughness: 0.9, side: THREE.DoubleSide })
+const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1)
+
+/** Triangular-prism gable roof, unit-sized in X/Y/Z. */
+const GABLE_GEO = (() => {
+  const shape = new THREE.Shape()
+  shape.moveTo(-0.5, 0)
+  shape.lineTo(0.5, 0)
+  shape.lineTo(0, 1)
+  shape.closePath()
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 1,
+    bevelEnabled: false,
+    steps: 1,
+  })
+  geo.translate(0, 0, -0.5)
+  geo.computeVertexNormals()
+  return geo
+})()
+
+/** Arched gate wall: a stone slab with a round-headed opening cut through it. */
+const ARCH_WALL_GEO = (() => {
+  const shape = new THREE.Shape()
+  shape.moveTo(-11, 0)
+  shape.lineTo(11, 0)
+  shape.lineTo(11, 12)
+  shape.lineTo(-11, 12)
+  shape.closePath()
+
+  const hole = new THREE.Path()
+  hole.moveTo(-3, 0)
+  hole.lineTo(-3, 5)
+  hole.absarc(0, 5, 3, Math.PI, 0, true)
+  hole.lineTo(3, 0)
+  hole.closePath()
+  shape.holes.push(hole)
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 4,
+    bevelEnabled: false,
+    steps: 1,
+  })
+  geo.translate(0, 0, -2)
+  geo.computeVertexNormals()
+  return geo
+})()
+
+const PLINTH_MAT = new THREE.MeshStandardMaterial({ color: '#9a8464', roughness: 0.92, flatShading: true })
+const PLINTH_LIGHT = new THREE.MeshStandardMaterial({ color: '#b5a17e', roughness: 0.9, flatShading: true })
+const WALL_STONE = new THREE.MeshStandardMaterial({
+  color: '#b3a488',
+  roughness: 0.9,
+  flatShading: true,
+  side: THREE.DoubleSide,
+})
+const WALL_DARK = new THREE.MeshStandardMaterial({ color: '#8f7d61', roughness: 0.95, flatShading: true })
 const HOUSE_A = new THREE.MeshStandardMaterial({ color: '#e9dab6', roughness: 0.88 })
 const HOUSE_B = new THREE.MeshStandardMaterial({ color: '#dcc9a2', roughness: 0.88 })
 const HOUSE_C = new THREE.MeshStandardMaterial({ color: '#cdb98f', roughness: 0.88 })
-const WOOD_MAT = new THREE.MeshStandardMaterial({ color: '#6e5238', roughness: 0.95 })
+const WOOD_MAT = new THREE.MeshStandardMaterial({ color: '#6e5238', roughness: 0.95, flatShading: true })
+const DARK_WOOD_MAT = new THREE.MeshStandardMaterial({ color: '#4a3423', roughness: 0.96 })
+const SAIL_MAT = new THREE.MeshStandardMaterial({ color: '#ece2c8', roughness: 0.9, side: THREE.DoubleSide })
+const WINDOW_MAT = new THREE.MeshStandardMaterial({ color: '#3a2b1d', roughness: 0.8 })
+const DOOR_MAT = new THREE.MeshStandardMaterial({ color: '#4a3423', roughness: 0.9 })
+const IRON_MAT = new THREE.MeshStandardMaterial({ color: '#4a4640', roughness: 0.65, metalness: 0.35 })
+const FOLIAGE_BOX_MAT = new THREE.MeshStandardMaterial({ color: '#4f7a46', roughness: 0.95 })
 const LIGHTHOUSE_MAT = new THREE.MeshStandardMaterial({ color: '#f2ead6', roughness: 0.8 })
-const ROOF_CITY = new THREE.MeshStandardMaterial({ color: '#7c3f2c', roughness: 0.75 })
-const ROOF_TOWN = new THREE.MeshStandardMaterial({ color: '#6b4a33', roughness: 0.75 })
-const ROOF_PORT = new THREE.MeshStandardMaterial({ color: '#3d5a66', roughness: 0.75 })
-const KEEP_MAT = new THREE.MeshStandardMaterial({ color: '#d6c49d', roughness: 0.85 })
+const LANTERN_MAT = new THREE.MeshStandardMaterial({
+  color: '#ffd98a',
+  emissive: '#ff9d2e',
+  emissiveIntensity: 1.3,
+  roughness: 0.4,
+})
 
 interface HouseSpec {
   x: number
   z: number
   w: number
   h: number
+  d: number
   rot: number
   tone: number
+  chimney: boolean
+  awning: boolean
 }
 
 export function CityLayer() {
@@ -35,20 +99,109 @@ export function CityLayer() {
   return (
     <group>
       {cities.map((city) => (
-        <CityView
+        <CityModel
           key={city.id}
           city={city}
           selected={selection?.type === 'city' && selection.id === city.id}
+          preview={false}
         />
       ))}
     </group>
   )
 }
 
-function CityView({ city, selected }: { city: City; selected: boolean }) {
+/** Ghost copy of a city at the cursor while the City tool is active. */
+export function CityPreview() {
+  const tool = useEditor((s) => s.tool)
+  const cursor = useEditor((s) => s.cursor)
+  const kind = useEditor((s) => s.cityKind)
+  const size = useEditor((s) => s.citySize)
+  const color = useEditor((s) => s.cityColor)
+
+  if (tool !== 'city') return null
+  return <CityPreviewInner cursor={cursor} kind={kind} size={size} color={color} />
+}
+
+function CityPreviewInner({
+  cursor,
+  kind,
+  size,
+  color,
+}: {
+  cursor: { x: number; z: number }
+  kind: City['kind']
+  size: number
+  color: string
+}) {
+  const city = useMemo<City>(
+    () => ({
+      id: 'city_preview',
+      name: '',
+      x: cursor.x,
+      z: cursor.z,
+      kind,
+      size,
+      color,
+    }),
+    [cursor.x, cursor.z, kind, size, color],
+  )
+
+  const group = useRef<THREE.Group>(null)
+
+  useLayoutEffect(() => {
+    const root = group.current
+    if (!root) return
+    const clones: THREE.Material[] = []
+    root.traverse((node) => {
+      const mesh = node as THREE.Mesh
+      if (!mesh.isMesh || !mesh.material) return
+      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+      const cloned = materials.map((material) => {
+        const copy = material.clone()
+        copy.transparent = true
+        copy.opacity = 0.45
+        copy.depthWrite = false
+        return copy
+      })
+      mesh.material = Array.isArray(mesh.material) ? cloned : cloned[0]
+      mesh.raycast = () => {}
+      clones.push(...cloned)
+    })
+    return () => clones.forEach((material) => material.dispose())
+  }, [kind, size, color])
+
+  return (
+    <group ref={group}>
+      <CityModel city={city} selected={false} preview />
+      <mesh rotation-x={-Math.PI / 2} position={[cursor.x, 5.2, cursor.z]} raycast={() => null}>
+        <ringGeometry args={[36 * size * 1.3, 44 * size * 1.3, 48]} />
+        <meshBasicMaterial color="#4fd1c5" transparent opacity={0.65} side={2} depthWrite={false} />
+      </mesh>
+    </group>
+  )
+}
+
+function CityModel({
+  city,
+  selected,
+  preview,
+}: {
+  city: City
+  selected: boolean
+  preview: boolean
+}) {
   const seed = useMemo(() => hashString(city.id), [city.id])
   const houses = useMemo(() => buildHouses(seed, city.kind), [seed, city.kind])
-  const roofMat = city.kind === 'port' ? ROOF_PORT : city.kind === 'city' ? ROOF_CITY : ROOF_TOWN
+  const roofMat = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: city.color,
+        roughness: 0.72,
+        flatShading: true,
+      }),
+    [city.color],
+  )
+  useEffect(() => () => roofMat.dispose(), [roofMat])
 
   const onPointerDown = (e: ThreeEvent<PointerEvent>) => {
     if (e.button !== 0) return
@@ -60,66 +213,200 @@ function CityView({ city, selected }: { city: City; selected: boolean }) {
     } else if (store.tool === 'road') {
       e.stopPropagation()
       store.roadClick(city.id)
-    } else {
-      e.stopPropagation()
-      store.setSelection({ type: 'city', id: city.id })
     }
   }
 
   return (
-    <group>
+    <>
       <group position={[city.x, 0, city.z]} scale={city.size * 1.3}>
-        {/* terrace */}
-        <mesh position={[0, 1.7, 0]} material={PLINTH_MAT} castShadow receiveShadow>
-          <cylinderGeometry args={[30, 34, 3.4, 10]} />
-        </mesh>
+        {city.kind === 'pass' ? (
+          <PassFortress seed={seed} roofMat={roofMat} />
+        ) : (
+          <>
+            <Plinth />
 
-        {/* houses along the main street */}
-        {houses.map((h, i) => (
-          <group key={i} position={[h.x, 3.4, h.z]} rotation-y={h.rot}>
-            <mesh
-              position={[0, h.h / 2, 0]}
-              material={h.tone > 0.62 ? HOUSE_A : h.tone > 0.3 ? HOUSE_B : HOUSE_C}
-              castShadow
-              receiveShadow
-            >
-              <boxGeometry args={[h.w, h.h, h.w * 0.82]} />
-            </mesh>
-            <mesh position={[0, h.h + 1.7, 0]} material={roofMat} castShadow>
-              <coneGeometry args={[h.w * 0.74, 4.6, 4]} />
-            </mesh>
-          </group>
-        ))}
+            {houses.map((house, i) => (
+              <House key={i} spec={house} roofMat={roofMat} />
+            ))}
 
-        {/* kind-specific landmark */}
-        {city.kind === 'city' && <Keep />}
-        {city.kind === 'town' && <Chapel />}
-        {city.kind === 'port' && <Harbor seed={seed} />}
+            {city.kind === 'city' && <Keep roofMat={roofMat} />}
+            {city.kind === 'town' && <Chapel roofMat={roofMat} />}
+            {city.kind === 'port' && <Harbor seed={seed} roofMat={roofMat} />}
 
-        {/* defensive ring */}
-        {city.kind !== 'port' && <WallRing kind={city.kind} roofMat={roofMat} />}
+            {city.kind !== 'port' && <WallRing kind={city.kind} roofMat={roofMat} />}
+            <CityDetails kind={city.kind} seed={seed} />
+          </>
+        )}
 
-        <mesh position={[0, 16, 0]} onPointerDown={onPointerDown}>
-          <sphereGeometry args={[58, 10, 10]} />
-          <meshBasicMaterial transparent opacity={0} depthWrite={false} colorWrite={false} />
-        </mesh>
+        {!preview && (
+          <mesh position={[0, 24, 0]} onPointerDown={onPointerDown}>
+            <sphereGeometry args={[62, 10, 10]} />
+            <meshBasicMaterial transparent opacity={0} depthWrite={false} colorWrite={false} />
+          </mesh>
+        )}
       </group>
 
-      {selected && (
-        <mesh rotation-x={-Math.PI / 2} position={[city.x, 3.4, city.z]}>
-          <ringGeometry args={[38 * city.size, 46 * city.size, 48]} />
+      {!preview && selected && (
+        <mesh rotation-x={-Math.PI / 2} position={[city.x, 5.8, city.z]}>
+          <ringGeometry args={[38 * city.size * 1.3, 47 * city.size * 1.3, 48]} />
           <meshBasicMaterial color="#ffc23d" transparent opacity={0.9} side={THREE.DoubleSide} />
         </mesh>
       )}
 
-      <Html
-        position={[city.x, 64 * city.size * 1.3 + 22, city.z]}
-        center
-        zIndexRange={[5, 0]}
-        style={{ pointerEvents: 'none', userSelect: 'none' }}
-      >
-        <div className={`city-label${selected ? ' is-selected' : ''}`}>{city.name}</div>
-      </Html>
+      {!preview && (
+        <Html
+          position={[city.x, 66 * city.size * 1.3 + 24, city.z]}
+          center
+          zIndexRange={[5, 0]}
+          style={{ pointerEvents: 'none', userSelect: 'none' }}
+        >
+          <div className={`city-label${selected ? ' is-selected' : ''}`}>{city.name}</div>
+        </Html>
+      )}
+    </>
+  )
+}
+
+function Plinth() {
+  return (
+    <group>
+      <mesh position={[0, 0.45, 0]} material={WALL_DARK} castShadow receiveShadow>
+        <cylinderGeometry args={[35.5, 36.5, 0.9, 10]} />
+      </mesh>
+      <mesh position={[0, 2.2, 0]} material={PLINTH_MAT} castShadow receiveShadow>
+        <cylinderGeometry args={[31, 34, 4.4, 10]} />
+      </mesh>
+      <mesh position={[0, 4.65, 0]} material={PLINTH_LIGHT} castShadow receiveShadow>
+        <cylinderGeometry args={[28, 30.5, 1.5, 10]} />
+      </mesh>
+      <mesh position={[0, 5.42, 0]} material={WALL_DARK} receiveShadow>
+        <cylinderGeometry args={[27.8, 28.2, 0.18, 10]} />
+      </mesh>
+      {[0, 1, 2].map((i) => (
+        <mesh
+          key={i}
+          geometry={UNIT_BOX}
+          material={i % 2 === 0 ? PLINTH_LIGHT : PLINTH_MAT}
+          position={[0, 0.55 + i * 0.48, 32 + i * 1.15]}
+          scale={[13 - i * 2.2, 0.8, 2.1]}
+          castShadow
+          receiveShadow
+        />
+      ))}
+    </group>
+  )
+}
+
+function House({ spec, roofMat }: { spec: HouseSpec; roofMat: THREE.Material }) {
+  const bodyMat = spec.tone > 0.62 ? HOUSE_A : spec.tone > 0.3 ? HOUSE_B : HOUSE_C
+  const roofHeight = spec.h * 0.52
+  const baseY = 0.55
+  return (
+    <group position={[spec.x, 5.4, spec.z]} rotation-y={spec.rot}>
+      <mesh geometry={UNIT_BOX} material={WALL_DARK} position={[0, baseY * 0.5, 0]} scale={[spec.w * 1.06, baseY, spec.d * 1.06]} castShadow receiveShadow />
+      <mesh geometry={UNIT_BOX} material={bodyMat} position={[0, baseY + spec.h / 2, 0]} scale={[spec.w, spec.h, spec.d]} castShadow receiveShadow />
+      <mesh geometry={GABLE_GEO} material={roofMat} position={[0, baseY + spec.h, 0]} scale={[spec.w * 1.18, roofHeight, spec.d * 1.18]} castShadow />
+      <mesh geometry={UNIT_BOX} material={WOOD_MAT} position={[0, baseY + spec.h + roofHeight, 0]} scale={[0.5, 0.3, spec.d * 1.2]} castShadow />
+
+      {spec.chimney && (
+        <group position={[spec.w * 0.28, baseY + spec.h + roofHeight * 0.55, -spec.d * 0.18]}>
+          <mesh geometry={UNIT_BOX} material={WALL_DARK} scale={[1.05, 3.2, 1.05]} castShadow />
+          <mesh geometry={UNIT_BOX} material={WOOD_MAT} position={[0, 1.7, 0]} scale={[1.45, 0.28, 1.45]} castShadow />
+        </group>
+      )}
+
+      <mesh geometry={UNIT_BOX} material={DOOR_MAT} position={[0, baseY + 1.6, spec.d / 2 + 0.04]} scale={[1.6, 3.2, 0.18]} />
+      <mesh geometry={UNIT_BOX} material={WOOD_MAT} position={[0, baseY + 3.25, spec.d / 2 + 0.05]} scale={[2.1, 0.28, 0.22]} />
+      <mesh geometry={UNIT_BOX} material={WINDOW_MAT} position={[-spec.w * 0.29, baseY + spec.h * 0.58, spec.d / 2 + 0.04]} scale={[0.95, 1.25, 0.16]} />
+      <mesh geometry={UNIT_BOX} material={WINDOW_MAT} position={[spec.w * 0.29, baseY + spec.h * 0.58, spec.d / 2 + 0.04]} scale={[0.95, 1.25, 0.16]} />
+      <mesh geometry={UNIT_BOX} material={WINDOW_MAT} position={[-spec.w / 2 - 0.04, baseY + spec.h * 0.5, 0]} scale={[0.16, 1.15, 1.3]} />
+      <mesh geometry={UNIT_BOX} material={WINDOW_MAT} position={[spec.w / 2 + 0.04, baseY + spec.h * 0.5, 0]} scale={[0.16, 1.15, 1.3]} />
+
+      <mesh geometry={UNIT_BOX} material={WOOD_MAT} position={[-spec.w * 0.39, baseY + spec.h * 0.48, spec.d / 2 + 0.05]} scale={[0.26, spec.h * 0.86, 0.14]} />
+      <mesh geometry={UNIT_BOX} material={WOOD_MAT} position={[spec.w * 0.39, baseY + spec.h * 0.48, spec.d / 2 + 0.05]} scale={[0.26, spec.h * 0.86, 0.14]} />
+      <mesh geometry={UNIT_BOX} material={WOOD_MAT} position={[0, baseY + spec.h * 0.78, spec.d / 2 + 0.05]} scale={[spec.w, 0.24, 0.14]} />
+
+      {spec.awning && (
+        <group position={[0, baseY + spec.h * 0.46, spec.d / 2 + 0.55]}>
+          <mesh geometry={UNIT_BOX} material={roofMat} position={[0, 0.4, 0.35]} rotation-x={-0.35} scale={[spec.w * 0.55, 0.18, 1.45]} castShadow />
+          <mesh geometry={UNIT_BOX} material={WOOD_MAT} position={[-spec.w * 0.26, 0, 0.55]} scale={[0.18, 1.2, 0.18]} />
+          <mesh geometry={UNIT_BOX} material={WOOD_MAT} position={[spec.w * 0.26, 0, 0.55]} scale={[0.18, 1.2, 0.18]} />
+        </group>
+      )}
+
+      <mesh geometry={UNIT_BOX} material={FOLIAGE_BOX_MAT} position={[-spec.w * 0.29, baseY + spec.h * 0.42, spec.d / 2 + 0.16]} scale={[1.15, 0.45, 0.45]} />
+    </group>
+  )
+}
+
+function LampPost({ x, z }: { x: number; z: number }) {
+  return (
+    <group position={[x, 0, z]}>
+      <mesh geometry={UNIT_BOX} material={IRON_MAT} position={[0, 4.6, 0]} scale={[0.42, 9.2, 0.42]} castShadow />
+      <mesh geometry={UNIT_BOX} material={IRON_MAT} position={[0, 9.1, 0.55]} scale={[0.28, 0.28, 1.3]} />
+      <mesh geometry={UNIT_BOX} material={LANTERN_MAT} position={[0, 8.45, 1.1]} scale={[1.05, 1.7, 1.05]} castShadow />
+      <mesh geometry={UNIT_BOX} material={IRON_MAT} position={[0, 9.4, 1.1]} scale={[1.45, 0.22, 1.45]} castShadow />
+      <mesh geometry={UNIT_BOX} material={IRON_MAT} position={[0, 7.55, 1.1]} scale={[1.45, 0.22, 1.45]} />
+    </group>
+  )
+}
+
+function Barrel({ x, z }: { x: number; z: number }) {
+  return (
+    <group position={[x, 0, z]}>
+      <mesh material={WOOD_MAT} position={[0, 1.2, 0]} castShadow receiveShadow>
+        <cylinderGeometry args={[1.05, 1.2, 2.4, 10]} />
+      </mesh>
+      {[0.55, 1.85].map((y) => (
+        <mesh key={y} material={IRON_MAT} position={[0, y, 0]}>
+          <cylinderGeometry args={[1.13, 1.13, 0.16, 10]} />
+        </mesh>
+      ))}
+    </group>
+  )
+}
+
+function Crate({ x, z, rot = 0 }: { x: number; z: number; rot?: number }) {
+  return (
+    <group position={[x, 0, z]} rotation-y={rot}>
+      <mesh geometry={UNIT_BOX} material={WOOD_MAT} position={[0, 1.1, 0]} scale={[2.2, 2.2, 2.2]} castShadow receiveShadow />
+      <mesh geometry={UNIT_BOX} material={DARK_WOOD_MAT} position={[0, 1.1, 1.12]} scale={[2.25, 0.28, 0.08]} />
+      <mesh geometry={UNIT_BOX} material={DARK_WOOD_MAT} position={[0, 1.1, 1.12]} scale={[0.28, 2.25, 0.08]} />
+    </group>
+  )
+}
+
+/** Small props that make the settlement feel lived-in. */
+function CityDetails({ kind, seed }: { kind: City['kind']; seed: number }) {
+  const props = useMemo(() => {
+    const rnd = mulberry32(seed ^ 0x33a1)
+    return {
+      barrels: [
+        { x: -23.5, z: -4 + rnd() * 2 },
+        { x: -22, z: -6 + rnd() * 2 },
+        { x: 23.5, z: -3.5 + rnd() * 2 },
+      ],
+      crates: [
+        { x: 22.5, z: -6.5, rot: rnd() * 0.8 },
+        { x: 24.2, z: -4.8, rot: rnd() * 0.8 },
+        { x: -24.5, z: -7, rot: rnd() * 0.8 },
+      ],
+    }
+  }, [seed])
+
+  return (
+    <group position={[0, 5.4, 0]}>
+      {[0, 1, 2, 3].map((i) => {
+        const angle = (i / 4) * Math.PI * 2
+        return <LampPost key={i} x={Math.cos(angle) * 29} z={Math.sin(angle) * 29} />
+      })}
+      {props.barrels.map((barrel, i) => (
+        <Barrel key={`b${i}`} x={barrel.x} z={barrel.z} />
+      ))}
+      {props.crates.map((crate, i) => (
+        <Crate key={`c${i}`} x={crate.x} z={crate.z} rot={crate.rot} />
+      ))}
+      {kind === 'port' && <Barrel x={8} z={20} />}
     </group>
   )
 }
@@ -127,134 +414,471 @@ function CityView({ city, selected }: { city: City; selected: boolean }) {
 /** Two rows of buildings flanking a main street along X. */
 function buildHouses(seed: number, kind: City['kind']): HouseSpec[] {
   const rnd = mulberry32(seed ^ 0x77aa)
-  const perRow = 3 + Math.floor(rnd() * 3)
+  const perRow = (kind === 'town' ? 3 : 4) + Math.floor(rnd() * 2)
   const out: HouseSpec[] = []
   for (let row = 0; row < 2; row++) {
     const side = row === 0 ? 1 : -1
     for (let i = 0; i < perRow; i++) {
       const t = perRow === 1 ? 0.5 : i / (perRow - 1)
       out.push({
-        x: (t - 0.5) * 42 + (rnd() - 0.5) * 4,
-        z: side * (9 + rnd() * 9),
-        w: 5 + rnd() * 3.4,
-        h: 6 + rnd() * 7,
+        x: (t - 0.5) * 46 + (rnd() - 0.5) * 4,
+        z: side * (10.5 + rnd() * 8),
+        w: 5.2 + rnd() * 3.2,
+        h: 6.5 + rnd() * 7.5,
+        d: 5.2 + rnd() * 3,
         rot: (rnd() - 0.5) * 0.16,
         tone: rnd(),
+        chimney: rnd() > 0.32,
+        awning: rnd() > 0.62,
       })
     }
   }
   if (kind === 'city') {
-    // a couple of outskirt sheds for the big cities
-    const n = 2 + Math.floor(rnd() * 3)
+    const n = 3 + Math.floor(rnd() * 3)
     for (let i = 0; i < n; i++) {
       const angle = rnd() * Math.PI * 2
-      const dist = 17 + rnd() * 7
+      const dist = 18 + rnd() * 7
       out.push({
         x: Math.cos(angle) * dist,
         z: Math.sin(angle) * dist,
         w: 4.4 + rnd() * 2.6,
         h: 4.4 + rnd() * 3.4,
+        d: 4.4 + rnd() * 2.4,
         rot: rnd() * Math.PI,
         tone: rnd(),
+        chimney: rnd() > 0.45,
+        awning: rnd() > 0.7,
       })
     }
   }
   return out
 }
 
-/** Citadel: main tower + annex. */
-function Keep() {
+function Crenellations({
+  width,
+  depth,
+  y,
+  scale = 1,
+}: {
+  width: number
+  depth: number
+  y: number
+  scale?: number
+}) {
+  const items = useMemo(() => {
+    const out: { x: number; z: number; rot: number }[] = []
+    const countX = Math.max(2, Math.round(width / 3))
+    const countZ = Math.max(2, Math.round(depth / 3))
+    for (let i = 0; i < countX; i++) {
+      const x = -width / 2 + ((i + 0.5) * width) / countX
+      out.push({ x, z: depth / 2, rot: 0 }, { x, z: -depth / 2, rot: 0 })
+    }
+    for (let i = 0; i < countZ; i++) {
+      const z = -depth / 2 + ((i + 0.5) * depth) / countZ
+      out.push({ x: width / 2, z, rot: Math.PI / 2 }, { x: -width / 2, z, rot: Math.PI / 2 })
+    }
+    return out
+  }, [width, depth])
+
   return (
     <group>
-      <mesh position={[0, 16.4, 0]} material={KEEP_MAT} castShadow receiveShadow>
-        <cylinderGeometry args={[6.2, 7.4, 26, 8]} />
-      </mesh>
-      <mesh position={[0, 33.6, 0]} material={ROOF_CITY} castShadow>
-        <coneGeometry args={[9, 15, 8]} />
-      </mesh>
-      <mesh position={[9.5, 8.4, 3.5]} material={KEEP_MAT} castShadow receiveShadow>
-        <boxGeometry args={[8, 10, 8]} />
-      </mesh>
-      <mesh position={[9.5, 15.4, 3.5]} material={ROOF_CITY} castShadow>
-        <coneGeometry args={[6.4, 6.4, 4]} />
-      </mesh>
+      {items.map((item, i) => (
+        <mesh
+          key={i}
+          geometry={UNIT_BOX}
+          material={WALL_DARK}
+          position={[item.x, y, item.z]}
+          rotation-y={item.rot}
+          scale={[1.7 * scale, 1.7 * scale, 1.15 * scale]}
+          castShadow
+        />
+      ))}
     </group>
   )
 }
 
-/** Town landmark: small chapel with a steeple. */
-function Chapel() {
+function Banner({ x = 0, z = 0, y, color }: { x?: number; z?: number; y: number; color: THREE.Material }) {
   return (
-    <group position={[0, 0, -2]}>
-      <mesh position={[0, 8.4, 0]} material={KEEP_MAT} castShadow receiveShadow>
-        <boxGeometry args={[8, 10, 12]} />
-      </mesh>
-      <mesh position={[0, 15.6, 0]} material={ROOF_TOWN} castShadow>
-        <coneGeometry args={[6.2, 6, 4]} />
-      </mesh>
-      <mesh position={[0, 15, 7.4]} material={KEEP_MAT} castShadow>
-        <boxGeometry args={[3, 16, 3]} />
-      </mesh>
-      <mesh position={[0, 25.4, 7.4]} material={ROOF_TOWN} castShadow>
-        <coneGeometry args={[2.6, 7, 4]} />
-      </mesh>
+    <group position={[x, y, z]}>
+      <mesh geometry={UNIT_BOX} material={IRON_MAT} position={[0, 4.5, 0]} scale={[0.35, 9, 0.35]} castShadow />
+      <mesh geometry={UNIT_BOX} material={color} position={[2, 7, 0]} scale={[3.8, 2, 0.16]} castShadow />
     </group>
   )
 }
 
-/** Port landmark: two piers, a lighthouse and a dockside crate. */
-function Harbor({ seed }: { seed: number }) {
+/** Citadel: crenellated keep, corner turrets and a banner. */
+function Keep({ roofMat }: { roofMat: THREE.Material }) {
+  return (
+    <group position={[0, 5.4, -2]}>
+      <mesh geometry={UNIT_BOX} material={WALL_STONE} position={[0, 11, 0]} scale={[14, 22, 14]} castShadow receiveShadow />
+      <mesh geometry={UNIT_BOX} material={WALL_DARK} position={[0, 22.2, 0]} scale={[14.8, 0.7, 14.8]} castShadow />
+      <Crenellations width={14.6} depth={14.6} y={23.3} />
+      <mesh geometry={UNIT_BOX} material={WALL_STONE} position={[0, 26, 0]} scale={[9, 8, 9]} castShadow receiveShadow />
+      <mesh geometry={UNIT_BOX} material={WALL_DARK} position={[0, 30.2, 0]} scale={[9.8, 0.7, 9.8]} castShadow />
+      <Crenellations width={9.6} depth={9.6} y={31.1} scale={0.82} />
+
+      <mesh geometry={UNIT_BOX} material={WINDOW_MAT} position={[0, 12, 7.08]} scale={[1.2, 3, 0.2]} />
+      <mesh geometry={UNIT_BOX} material={WINDOW_MAT} position={[0, 18, 7.08]} scale={[1.2, 3, 0.2]} />
+      <mesh geometry={UNIT_BOX} material={WINDOW_MAT} position={[7.08, 14, 0]} scale={[0.2, 3, 1.2]} />
+      <mesh geometry={UNIT_BOX} material={WINDOW_MAT} position={[-7.08, 14, 0]} scale={[0.2, 3, 1.2]} />
+      <mesh geometry={UNIT_BOX} material={WINDOW_MAT} position={[0, 14, -7.08]} scale={[1.2, 3, 0.2]} />
+      <mesh geometry={UNIT_BOX} material={DOOR_MAT} position={[0, 6, 7.08]} scale={[3.2, 5, 0.25]} />
+      <mesh geometry={UNIT_BOX} material={WOOD_MAT} position={[0, 8.9, 7.12]} scale={[3.6, 0.4, 0.3]} />
+
+      {/* corner buttresses */}
+      {[
+        [-6.4, -6.4],
+        [6.4, -6.4],
+        [-6.4, 6.4],
+        [6.4, 6.4],
+      ].map(([x, z], i) => (
+        <mesh key={i} geometry={UNIT_BOX} material={WALL_DARK} position={[x, 5.6, z]} scale={[1.6, 11.2, 1.6]} castShadow />
+      ))}
+
+      {/* torches by the gate */}
+      {[-3, 3].map((x) => (
+        <group key={x} position={[x, 9.4, 7.4]}>
+          <mesh geometry={UNIT_BOX} material={IRON_MAT} position={[0, -0.6, 0]} scale={[0.2, 1.3, 0.2]} />
+          <mesh geometry={UNIT_BOX} material={LANTERN_MAT} scale={[0.7, 1.05, 0.7]} />
+        </group>
+      ))}
+
+      {[
+        [-8.4, -8.4],
+        [8.4, -8.4],
+        [-8.4, 8.4],
+        [8.4, 8.4],
+      ].map(([x, z], i) => (
+        <group key={i} position={[x, 0, z]}>
+          <mesh material={WALL_STONE} position={[0, 9, 0]} castShadow receiveShadow>
+            <cylinderGeometry args={[2.7, 3.2, 18, 8]} />
+          </mesh>
+          <mesh material={roofMat} position={[0, 20.8, 0]} castShadow>
+            <coneGeometry args={[3.7, 6, 8]} />
+          </mesh>
+          {i < 2 && <Banner y={24} color={roofMat} />}
+        </group>
+      ))}
+
+      <group position={[12, 0, 2]}>
+        <mesh geometry={UNIT_BOX} material={WALL_STONE} position={[0, 5, 0]} scale={[10, 10, 9]} castShadow receiveShadow />
+        <mesh geometry={GABLE_GEO} material={roofMat} position={[0, 10, 0]} scale={[11.4, 4.6, 10.2]} castShadow />
+        <mesh geometry={UNIT_BOX} material={WINDOW_MAT} position={[0, 5.5, 4.56]} scale={[1.6, 2.4, 0.2]} />
+        <Banner x={0} z={0} y={11} color={roofMat} />
+      </group>
+
+      <Banner y={32} color={roofMat} />
+    </group>
+  )
+}
+
+/** Town landmark: nave, bell tower, graveyard and weathervane. */
+function Chapel({ roofMat }: { roofMat: THREE.Material }) {
+  const buttresses = useMemo(
+    () => [-6, -2, 2, 6].map((z) => ({ z })),
+    [],
+  )
+  const graves = useMemo(
+    () => [
+      { x: -7.5, z: 10.5, rot: 0.15 },
+      { x: -5.8, z: 12.2, rot: -0.2 },
+      { x: -8.8, z: 12.8, rot: 0.3 },
+      { x: -6.6, z: 14.2, rot: -0.1 },
+    ],
+    [],
+  )
+
+  return (
+    <group position={[0, 5.4, -2]}>
+      <mesh geometry={UNIT_BOX} material={WALL_STONE} position={[0, 4.5, 0]} scale={[10, 9, 16]} castShadow receiveShadow />
+      <mesh geometry={GABLE_GEO} material={roofMat} position={[0, 9, 0]} scale={[11.6, 5.4, 17.5]} castShadow />
+      <mesh geometry={UNIT_BOX} material={WINDOW_MAT} position={[0, 4, 8.06]} scale={[3, 5, 0.25]} />
+
+      {/* stone cross on the front gable */}
+      <mesh geometry={UNIT_BOX} material={WALL_DARK} position={[0, 11.4, 8.15]} scale={[0.35, 2.4, 0.35]} castShadow />
+      <mesh geometry={UNIT_BOX} material={WALL_DARK} position={[0, 11.9, 8.15]} scale={[1.5, 0.35, 0.35]} />
+
+      {/* side buttresses and lancet windows */}
+      {buttresses.map(({ z }) => (
+        <group key={z}>
+          <mesh geometry={UNIT_BOX} material={WALL_DARK} position={[5.3, 3.8, z]} scale={[1, 7.6, 1.3]} castShadow />
+          <mesh geometry={UNIT_BOX} material={WALL_DARK} position={[-5.3, 3.8, z]} scale={[1, 7.6, 1.3]} castShadow />
+        </group>
+      ))}
+      {[-4, 0, 4].map((z) => (
+        <group key={z}>
+          <mesh geometry={UNIT_BOX} material={WINDOW_MAT} position={[5.06, 4.6, z]} scale={[0.2, 3.2, 1.5]} />
+          <mesh geometry={UNIT_BOX} material={WINDOW_MAT} position={[-5.06, 4.6, z]} scale={[0.2, 3.2, 1.5]} />
+        </group>
+      ))}
+
+      <group position={[0, 0, 10.4]}>
+        <mesh geometry={UNIT_BOX} material={WALL_STONE} position={[0, 9, 0]} scale={[4.6, 18, 4.6]} castShadow receiveShadow />
+        <mesh geometry={UNIT_BOX} material={WINDOW_MAT} position={[0, 13.5, 2.34]} scale={[2.2, 3.4, 0.2]} />
+        <mesh geometry={UNIT_BOX} material={WINDOW_MAT} position={[0, 13.5, -2.34]} scale={[2.2, 3.4, 0.2]} />
+        <mesh material={IRON_MAT} position={[0, 16, 0]} castShadow>
+          <cylinderGeometry args={[1.1, 0.8, 1.7, 8]} />
+        </mesh>
+        <mesh material={roofMat} position={[0, 21.4, 0]} rotation-y={Math.PI / 4} castShadow>
+          <coneGeometry args={[3.6, 7, 4]} />
+        </mesh>
+        <mesh geometry={UNIT_BOX} material={IRON_MAT} position={[0, 27, 0]} scale={[0.25, 3.2, 0.25]} castShadow />
+        <mesh geometry={UNIT_BOX} material={IRON_MAT} position={[0, 27.5, 0]} scale={[1.8, 0.25, 0.25]} castShadow />
+      </group>
+
+      <mesh position={[0, 12.2, 8.15]} rotation-x={Math.PI / 2} material={WINDOW_MAT}>
+        <cylinderGeometry args={[1.5, 1.5, 0.25, 12]} />
+      </mesh>
+
+      {/* churchyard graves */}
+      {graves.map((g, i) => (
+        <group key={i} position={[g.x, 0, g.z]} rotation-y={g.rot}>
+          <mesh geometry={UNIT_BOX} material={PLINTH_LIGHT} position={[0, 0.7, 0]} scale={[1.3, 1.4, 0.45]} castShadow />
+          <mesh geometry={UNIT_BOX} material={PLINTH_LIGHT} position={[0, 1.6, 0]} scale={[1, 0.5, 0.4]} castShadow />
+        </group>
+      ))}
+    </group>
+  )
+}
+
+/** Port landmark: piers, warehouses, crane and a lighthouse. */
+function Harbor({ seed, roofMat }: { seed: number; roofMat: THREE.Material }) {
   const rot = useMemo(() => ((hashString(`h${seed}`) % 1000) / 1000) * Math.PI * 2, [seed])
+  const posts = useMemo(() => Array.from({ length: 6 }, (_, i) => -12 + i * 5), [])
+
+  return (
+    <group position={[0, 5.4, 0]} rotation-y={rot}>
+      <mesh geometry={UNIT_BOX} material={WOOD_MAT} position={[0, 1, 26]} scale={[7, 2, 26]} castShadow receiveShadow />
+      <mesh geometry={UNIT_BOX} material={WOOD_MAT} position={[7, 1, 18]} scale={[5, 2, 16]} castShadow receiveShadow />
+      {posts.map((x) => (
+        <mesh key={x} geometry={UNIT_BOX} material={WOOD_MAT} position={[x, 2.4, 38]} scale={[1.1, 3.2, 1.1]} castShadow />
+      ))}
+
+      <group position={[-12, 0, 8]}>
+        <mesh geometry={UNIT_BOX} material={HOUSE_B} position={[0, 5, 0]} scale={[10, 10, 9]} castShadow receiveShadow />
+        <mesh geometry={GABLE_GEO} material={roofMat} position={[0, 10, 0]} scale={[11.4, 4.6, 10.2]} castShadow />
+        <mesh geometry={UNIT_BOX} material={WINDOW_MAT} position={[0, 3, 4.56]} scale={[3, 4, 0.2]} />
+      </group>
+
+      <group position={[11, 0, 8]}>
+        <mesh geometry={UNIT_BOX} material={HOUSE_C} position={[0, 4, 0]} scale={[8, 8, 8]} castShadow receiveShadow />
+        <mesh geometry={GABLE_GEO} material={roofMat} position={[0, 8, 0]} scale={[9.2, 3.8, 9.1]} castShadow />
+      </group>
+
+      <group position={[14, 0, 14]}>
+        <mesh geometry={UNIT_BOX} material={WOOD_MAT} position={[0, 9, 0]} scale={[1.2, 18, 1.2]} castShadow />
+        <mesh geometry={UNIT_BOX} material={WOOD_MAT} position={[3.6, 17, 0]} rotation-z={-0.45} scale={[8, 1, 1]} castShadow />
+        <mesh geometry={UNIT_BOX} material={IRON_MAT} position={[7.1, 9, 0]} scale={[0.25, 16, 0.25]} />
+        <mesh geometry={UNIT_BOX} material={WOOD_MAT} position={[7.1, 2, 0]} scale={[2, 1.6, 2]} castShadow />
+      </group>
+
+      <group position={[-18, 0, 16]}>
+        <mesh material={LIGHTHOUSE_MAT} position={[0, 10, 0]} castShadow>
+          <cylinderGeometry args={[2.8, 3.8, 20, 8]} />
+        </mesh>
+        <mesh material={WALL_DARK} position={[0, 6, 0]} castShadow>
+          <cylinderGeometry args={[3.56, 3.62, 2, 8]} />
+        </mesh>
+        <mesh material={WALL_DARK} position={[0, 13, 0]} castShadow>
+          <cylinderGeometry args={[3.18, 3.24, 2, 8]} />
+        </mesh>
+        <mesh material={WALL_DARK} position={[0, 20.5, 0]} castShadow>
+          <cylinderGeometry args={[4.1, 4.1, 1, 8]} />
+        </mesh>
+        <mesh material={LANTERN_MAT} position={[0, 23.4, 0]} castShadow>
+          <cylinderGeometry args={[2.3, 2.3, 4.2, 8]} />
+        </mesh>
+        <mesh material={roofMat} position={[0, 26.8, 0]} castShadow>
+          <coneGeometry args={[3.2, 4, 8]} />
+        </mesh>
+        <mesh material={IRON_MAT} position={[0, 29.4, 0]} scale={[0.2, 2.4, 0.2]} castShadow>
+          <boxGeometry args={[1, 1, 1]} />
+        </mesh>
+      </group>
+
+      <Banner x={-18} z={16} y={31} color={roofMat} />
+
+      <Boat x={17} z={35} rot={0.45} roofMat={roofMat} />
+      <Boat x={-11} z={41} rot={-0.55} roofMat={roofMat} />
+
+      <Crate x={4} z={14} rot={0.3} />
+      <Crate x={6.5} z={15.5} rot={0.9} />
+      <Barrel x={-4} z={17} />
+      <Barrel x={-6} z={18.5} />
+
+      <group position={[7, 2, 13]}>
+        <mesh geometry={UNIT_BOX} material={WOOD_MAT} position={[-1.4, 0.75, 0]} scale={[0.25, 1.5, 0.25]} castShadow />
+        <mesh geometry={UNIT_BOX} material={WOOD_MAT} position={[1.4, 0.75, 0]} scale={[0.25, 1.5, 0.25]} castShadow />
+        <mesh geometry={UNIT_BOX} material={WOOD_MAT} position={[0, 1.6, 0]} scale={[3.2, 0.2, 0.2]} castShadow />
+        <mesh geometry={UNIT_BOX} material={WALL_DARK} position={[0, 0.6, 0]} scale={[2.6, 1.4, 0.1]} />
+      </group>
+    </group>
+  )
+}
+
+/** Fishing boat: hull, deck, mast, sail and a small cabin. */
+function Boat({ x, z, rot = 0, roofMat }: { x: number; z: number; rot?: number; roofMat: THREE.Material }) {
+  return (
+    <group position={[x, 0, z]} rotation-y={rot}>
+      <mesh geometry={UNIT_BOX} material={WOOD_MAT} position={[0, 1, 0]} scale={[5, 2, 14]} castShadow receiveShadow />
+      <mesh material={WOOD_MAT} position={[0, 1, 7.6]} rotation-x={Math.PI / 2} castShadow>
+        <coneGeometry args={[2.5, 3, 4]} />
+      </mesh>
+      <mesh geometry={UNIT_BOX} material={WOOD_MAT} position={[0, 2.35, 0]} scale={[4.4, 0.5, 13]} castShadow />
+      {[-5.5, 0, 5.5].map((pz) => (
+        <mesh key={pz} geometry={UNIT_BOX} material={WOOD_MAT} position={[0, 3.1, pz]} scale={[4.9, 0.8, 0.6]} castShadow />
+      ))}
+      <mesh geometry={UNIT_BOX} material={WOOD_MAT} position={[0, 8.5, 0]} scale={[0.5, 12, 0.5]} castShadow />
+      <mesh geometry={UNIT_BOX} material={SAIL_MAT} position={[0.06, 7.6, 0.4]} scale={[0.12, 6.4, 4.6]} castShadow />
+      <mesh geometry={UNIT_BOX} material={WOOD_MAT} position={[0, 13.4, 0]} scale={[0.25, 0.7, 3.4]} castShadow />
+      <mesh geometry={UNIT_BOX} material={HOUSE_C} position={[0, 3.6, -4.6]} scale={[3.2, 2.2, 3.4]} castShadow />
+      <mesh geometry={GABLE_GEO} material={roofMat} position={[0, 4.7, -4.6]} scale={[3.8, 1.5, 4]} castShadow />
+    </group>
+  )
+}
+
+/** Mountain pass: fortified gate with an arched opening, twin towers and wing walls. */
+function PassFortress({ seed, roofMat }: { seed: number; roofMat: THREE.Material }) {
+  const rot = useMemo(() => ((hashString(`p${seed}`) % 1000) / 1000) * Math.PI * 2, [seed])
+  const barracks = useMemo(
+    () => [
+      { x: -20, z: 13, w: 9, h: 6, d: 8, pad: 10.5 },
+      { x: 20, z: 13, w: 8, h: 5.5, d: 7, pad: 9.5 },
+    ],
+    [],
+  )
+
   return (
     <group rotation-y={rot}>
-      <mesh position={[0, 3.2, 24]} material={WOOD_MAT} castShadow receiveShadow>
-        <boxGeometry args={[7, 1.6, 26]} />
-      </mesh>
-      <mesh position={[5, 3.2, 16]} material={WOOD_MAT} castShadow receiveShadow>
-        <boxGeometry args={[5, 1.6, 14]} />
-      </mesh>
-      <mesh position={[3, 6, 21]} material={WOOD_MAT} castShadow>
-        <boxGeometry args={[3.4, 3.4, 3.4]} />
-      </mesh>
-      {/* lighthouse */}
-      <mesh position={[-14, 11.5, 14]} material={LIGHTHOUSE_MAT} castShadow>
-        <cylinderGeometry args={[2.4, 3.2, 16, 8]} />
-      </mesh>
-      <mesh position={[-14, 21, 14]} material={WOOD_MAT} castShadow>
-        <cylinderGeometry args={[3, 2.4, 3, 8]} />
-      </mesh>
-      <mesh position={[-14, 24.4, 14]} material={ROOF_PORT} castShadow>
-        <coneGeometry args={[2.6, 4, 8]} />
-      </mesh>
+      {/* road bed running through the gate */}
+      <mesh geometry={UNIT_BOX} material={WALL_DARK} position={[0, 0.35, 0]} scale={[10.5, 0.7, 46]} receiveShadow />
+
+      {/* stone terrace */}
+      <mesh geometry={UNIT_BOX} material={WALL_DARK} position={[0, 0.8, 0]} scale={[47, 1.6, 25]} castShadow receiveShadow />
+      <mesh geometry={UNIT_BOX} material={WALL_STONE} position={[0, 1.62, 0]} scale={[45.6, 0.16, 23.6]} receiveShadow />
+
+      {/* gate wall with arched opening */}
+      <group position={[0, 1.7, 0]}>
+        <mesh geometry={ARCH_WALL_GEO} material={WALL_STONE} castShadow receiveShadow />
+        <mesh geometry={UNIT_BOX} material={WALL_DARK} position={[0, 12.35, 0]} scale={[22.4, 0.75, 4.5]} castShadow />
+        <Crenellations width={21.6} depth={4} y={13.6} />
+
+        {/* raised portcullis bars */}
+        {[-2.2, -1.1, 0, 1.1, 2.2].map((x) => (
+          <mesh key={x} geometry={UNIT_BOX} material={IRON_MAT} position={[x, 4.7, 1.35]} scale={[0.2, 4.6, 0.2]} />
+        ))}
+        {[2.9, 4.7, 6.5].map((y) => (
+          <mesh key={y} geometry={UNIT_BOX} material={IRON_MAT} position={[0, y, 1.35]} scale={[4.9, 0.18, 0.18]} />
+        ))}
+
+        {/* oak gate doors with iron bands */}
+        <mesh geometry={UNIT_BOX} material={DOOR_MAT} position={[-1.65, 2.45, -1.6]} scale={[2.9, 4.9, 0.3]} castShadow />
+        <mesh geometry={UNIT_BOX} material={DOOR_MAT} position={[1.65, 2.45, -1.6]} scale={[2.9, 4.9, 0.3]} castShadow />
+        {[-1.65, 1.65].map((x) => (
+          <mesh key={x} geometry={UNIT_BOX} material={IRON_MAT} position={[x, 2.6, -1.42]} scale={[2.6, 0.26, 0.06]} />
+        ))}
+        {[-1.65, 1.65].map((x) => (
+          <mesh key={x} geometry={UNIT_BOX} material={IRON_MAT} position={[x, 3.9, -1.42]} scale={[2.6, 0.26, 0.06]} />
+        ))}
+
+        {/* torches flanking the gate */}
+        {[-5.4, 5.4].map((x) => (
+          <group key={x} position={[x, 6.4, 2.5]}>
+            <mesh geometry={UNIT_BOX} material={IRON_MAT} position={[0, -0.7, 0]} scale={[0.22, 1.5, 0.22]} />
+            <mesh geometry={UNIT_BOX} material={LANTERN_MAT} scale={[0.8, 1.2, 0.8]} castShadow />
+          </group>
+        ))}
+      </group>
+
+      {/* twin gate towers */}
+      {[-15.5, 15.5].map((x) => (
+        <group key={x} position={[x, 0, 0]}>
+          <mesh geometry={UNIT_BOX} material={WALL_STONE} position={[0, 10.1, 0]} scale={[7.6, 17, 7.6]} castShadow receiveShadow />
+          <mesh geometry={UNIT_BOX} material={WALL_DARK} position={[0, 18.8, 0]} scale={[8.4, 0.7, 8.4]} castShadow />
+          <Crenellations width={8} depth={8} y={20} scale={0.9} />
+          <mesh geometry={UNIT_BOX} material={WINDOW_MAT} position={[0, 12.5, 3.85]} scale={[1.5, 2.8, 0.2]} />
+          <mesh geometry={UNIT_BOX} material={WINDOW_MAT} position={[0, 8.5, 3.85]} scale={[1.2, 2.2, 0.2]} />
+          <mesh geometry={UNIT_BOX} material={DOOR_MAT} position={[0, 5.6, 3.85]} scale={[2.4, 4.2, 0.22]} />
+          <Banner y={19.6} color={roofMat} />
+        </group>
+      ))}
+
+      {/* wing walls angling out from the towers */}
+      {[-1, 1].map((side) => (
+        <group key={side} position={[side * 26, 0, side * 2.5]} rotation-y={side * 0.38}>
+          <mesh geometry={UNIT_BOX} material={WALL_STONE} position={[side * 5.5, 3.4, 0]} scale={[13, 6.8, 2.2]} castShadow receiveShadow />
+          <mesh geometry={UNIT_BOX} material={WALL_DARK} position={[side * 5.5, 6.9, 0]} scale={[13.6, 0.5, 2.8]} castShadow />
+          <Crenellations width={12.5} depth={2.2} y={7.9} scale={0.7} />
+        </group>
+      ))}
+
+      {/* garrison barracks on stone pads */}
+      {barracks.map((b, i) => (
+        <group key={i}>
+          <mesh geometry={UNIT_BOX} material={PLINTH_MAT} position={[b.x, 3.4, b.z]} scale={[b.pad, 3.6, b.pad * 0.8]} castShadow receiveShadow />
+          <House spec={{ x: b.x, z: b.z, w: b.w, h: b.h, d: b.d, rot: i === 0 ? 0.12 : -0.1, tone: i === 0 ? 0.2 : 0.5, chimney: i === 0, awning: false }} roofMat={roofMat} />
+        </group>
+      ))}
+
+      {/* watch brazier */}
+      <group position={[0, 0, -15]}>
+        <mesh material={IRON_MAT} position={[0, 1.1, 0]} castShadow>
+          <cylinderGeometry args={[2.2, 1.4, 2.2, 8]} />
+        </mesh>
+        <mesh geometry={UNIT_BOX} material={LANTERN_MAT} position={[0, 2.6, 0]} scale={[1.9, 0.9, 1.9]} />
+      </group>
     </group>
   )
 }
 
-/** Low-poly ring wall (open cylinder) with towers; towns get a lower timber-height ring. */
+/** Low-poly ring wall with crenellations and corner towers. */
 function WallRing({ kind, roofMat }: { kind: City['kind']; roofMat: THREE.Material }) {
   const isCity = kind === 'city'
+  const radius = isCity ? 27 : 25
+  const height = isCity ? 7.4 : 5
   const towers = useMemo(() => {
     const rnd = mulberry32(0xbeef + (isCity ? 11 : 3))
     const count = isCity ? 5 : 4
     const offset = rnd() * Math.PI
     return Array.from({ length: count }, (_, i) => {
-      const a = offset + (i / count) * Math.PI * 2
-      return { x: Math.cos(a) * 26, z: Math.sin(a) * 26, rot: -a }
+      const angle = offset + (i / count) * Math.PI * 2
+      return { x: Math.cos(angle) * radius, z: Math.sin(angle) * radius, rot: -angle }
     })
-  }, [isCity])
+  }, [isCity, radius])
+  const merlons = useMemo(() => {
+    const count = isCity ? 22 : 16
+    return Array.from({ length: count }, (_, i) => {
+      const angle = (i / count) * Math.PI * 2
+      return { x: Math.cos(angle) * radius, z: Math.sin(angle) * radius, rot: -angle }
+    })
+  }, [isCity, radius])
 
   return (
-    <group>
-      <mesh position={[0, 6.6, 0]} material={WALL_STONE} castShadow receiveShadow>
-        <cylinderGeometry args={[26, 26.6, isCity ? 6.4 : 4.2, isCity ? 12 : 9, 1, true]} />
+    <group position={[0, 5.4, 0]}>
+      <mesh position={[0, height / 2, 0]} material={isCity ? WALL_STONE : WOOD_MAT} castShadow receiveShadow>
+        <cylinderGeometry args={[radius, radius + 0.8, height, isCity ? 14 : 10, 1, true]} />
       </mesh>
+      <mesh position={[0, height + 0.15, 0]} material={WALL_DARK} castShadow>
+        <cylinderGeometry args={[radius + 0.4, radius + 0.4, isCity ? 0.8 : 0.45, isCity ? 14 : 10, 1, true]} />
+      </mesh>
+      {merlons.map((m, i) => (
+        <mesh
+          key={i}
+          geometry={UNIT_BOX}
+          material={isCity ? WALL_DARK : WOOD_MAT}
+          position={[m.x, height + 0.9, m.z]}
+          rotation-y={m.rot}
+          scale={[1.7, isCity ? 1.6 : 1.1, 1.1]}
+          castShadow
+        />
+      ))}
       {towers.map((t, i) => (
-        <group key={i} position={[t.x, 3.4, t.z]} rotation-y={t.rot}>
-          <mesh position={[0, 4.6, 0]} material={WALL_STONE} castShadow>
+        <group key={i} position={[t.x, 0, t.z]} rotation-y={t.rot}>
+          <mesh material={isCity ? WALL_STONE : WOOD_MAT} position={[0, 4.6, 0]} castShadow>
             <cylinderGeometry args={[3.4, 3.9, 9.2, 6]} />
           </mesh>
-          <mesh position={[0, 11, 0]} material={roofMat} castShadow>
-            <coneGeometry args={[4.6, 5, 6]} />
+          <mesh material={roofMat} position={[0, 11.4, 0]} castShadow>
+            <coneGeometry args={[4.6, 5.2, 6]} />
           </mesh>
         </group>
       ))}

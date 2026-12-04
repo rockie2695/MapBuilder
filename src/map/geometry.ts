@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import type { Vec2 } from './types'
+import type { Area, City, Road, Vec2 } from './types'
 import { mulberry32 } from './util'
 
 export function pointInPolygon(p: Vec2, poly: Vec2[]): boolean {
@@ -100,6 +100,40 @@ export function buildPath(points: Vec2[], smooth: boolean): THREE.Vector3[] {
 
 export function buildRoadPath(a: Vec2, via: Vec2[], b: Vec2, smooth: boolean): THREE.Vector3[] {
   return buildPath([a, ...via, b], smooth)
+}
+
+/** Resolve both road endpoints, each either a city or a free-standing point. */
+export function roadEndpoints(road: Road, cities: City[]): { a: Vec2; b: Vec2 } | null {
+  const byId = new Map(cities.map((city) => [city.id, city]))
+  const a = road.a ? byId.get(road.a) : road.start
+  const b = road.b ? byId.get(road.b) : road.end
+  if (!a || !b) return null
+  return { a, b }
+}
+
+/** Chaikin corner cutting: keeps the vertices as handles but rounds the outline. */
+export function roundedPolygon(points: Vec2[], iterations = 2): Vec2[] {
+  let current = points
+  for (let pass = 0; pass < iterations; pass++) {
+    if (current.length < 3) break
+    const next: Vec2[] = []
+    for (let i = 0; i < current.length; i++) {
+      const p = current[i]
+      const q = current[(i + 1) % current.length]
+      next.push({ x: p.x * 0.75 + q.x * 0.25, z: p.z * 0.75 + q.z * 0.25 })
+      next.push({ x: p.x * 0.25 + q.x * 0.75, z: p.z * 0.25 + q.z * 0.75 })
+    }
+    current = next
+  }
+  return current
+}
+
+export function areaOutline(area: Area): Vec2[] {
+  return area.rounded ? roundedPolygon(area.polygon) : area.polygon
+}
+
+export function areaHoleOutlines(area: Area): Vec2[][] {
+  return area.rounded ? area.holes.map((hole) => roundedPolygon(hole)) : area.holes
 }
 
 /** Thin, flat ribbon following a polyline. Used for road surfaces. */

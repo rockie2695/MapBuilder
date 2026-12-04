@@ -34,6 +34,7 @@ export function useHotkeys(): void {
         store.cancelDraft()
         store.setRoadStart(null)
         store.setSelection(null)
+        store.setInspectorOpen(false)
         return
       }
       if (e.key === 'Enter') {
@@ -52,11 +53,11 @@ export function useHotkeys(): void {
         return
       }
       if (!mod && !e.altKey) {
-        if (e.key === '1') store.setTool('select')
-        else if (e.key === '2') store.setTool('city')
-        else if (e.key === '3') store.setTool('road')
-        else if (e.key === '5') store.setTool('river')
-        else if (e.key === '4') store.setTool('area')
+        if (e.key === '1') store.toggleTool('select')
+        else if (e.key === '2') store.toggleTool('city')
+        else if (e.key === '3') store.toggleTool('road')
+        else if (e.key === '5') store.toggleTool('river')
+        else if (e.key === '4') store.toggleTool('area')
       }
     }
 

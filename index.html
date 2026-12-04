@@ -2,9 +2,65 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#15110d" />
-    <title>灰烬地图工坊</title>
+    <meta name="color-scheme" content="dark" />
+    <title>灰烬地图工坊 · 3D 奇幻地图编辑器</title>
+    <meta
+      name="description"
+      content="灰烬地图工坊：在浏览器中绘制 3D 奇幻地图，支持城市、道路、河流、森林、山脉与区域，可导入导出 JSON。"
+    />
+    <meta
+      name="keywords"
+      content="3D 地图编辑器,奇幻地图,世界构建,地图绘制,three.js,WebGL,地图工坊,JSON 地图"
+    />
+    <meta name="author" content="Ashen Map Workshop" />
+    <meta name="robots" content="index, follow" />
+    <meta name="application-name" content="灰烬地图工坊" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="灰烬地图工坊" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="灰烬地图工坊" />
+    <meta property="og:title" content="灰烬地图工坊 · 3D 奇幻地图编辑器" />
+    <meta
+      property="og:description"
+      content="在浏览器中绘制 3D 奇幻地图：城市、道路、河流、森林、山脉与区域，支持 JSON 导入导出。"
+    />
+    <meta property="og:locale" content="zh_CN" />
+    <meta property="og:image" content="/favicon.svg" />
+
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="灰烬地图工坊 · 3D 奇幻地图编辑器" />
+    <meta
+      name="twitter:description"
+      content="在浏览器中绘制 3D 奇幻地图：城市、道路、河流、森林、山脉与区域，支持 JSON 导入导出。"
+    />
+    <meta name="twitter:image" content="/favicon.svg" />
+
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="manifest" href="/site.webmanifest" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "灰烬地图工坊",
+        "alternateName": "Ashen Map Workshop",
+        "applicationCategory": "DesignApplication",
+        "operatingSystem": "Any",
+        "browserRequirements": "Requires WebGL",
+        "description": "在浏览器中绘制 3D 奇幻地图，支持城市、道路、河流、森林、山脉与区域，可导入导出 JSON。",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      }
+    </script>
+
     <style>
       html,
       body {
@@ -12,10 +68,30 @@
         height: 100%;
         background: #15110d;
       }
+
+      #root {
+        min-height: 100%;
+      }
+
+      .boot-screen {
+        display: grid;
+        min-height: 100vh;
+        place-items: center;
+        color: #e9c77a;
+        font-family: 'Songti SC', SimSun, serif;
+        letter-spacing: 3px;
+      }
     </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="boot-screen">灰烬地图工坊</div>
+    </div>
+    <noscript>
+      <p style="padding: 24px; color: #e9c77a; font-family: sans-serif">
+        灰烬地图工坊需要启用 JavaScript 与 WebGL 才能运行。
+      </p>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

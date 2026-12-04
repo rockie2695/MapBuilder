@@ -28,6 +28,7 @@ interface CameraState {
 export function CameraRig() {
   const { camera, gl } = useThree()
   const resetToken = useEditor((s) => s.viewResetToken)
+  const focusRequest = useEditor((s) => s.focusRequest)
   const state = useRef<CameraState>({
     target: new THREE.Vector3(0, 0, 0),
     theta: 0,
@@ -45,6 +46,15 @@ export function CameraRig() {
     useEditor.getState().setViewDist(DEFAULT_DIST)
   }, [resetToken])
 
+  /* Focus requests come from the object list in the inspector. */
+  useEffect(() => {
+    if (!focusRequest) return
+    const s = state.current
+    s.target.set(focusRequest.x, 0, focusRequest.z)
+    s.dist = Math.min(Math.max(s.dist, 700), 1800)
+    useEditor.getState().setViewDist(s.dist)
+  }, [focusRequest])
+
   useEffect(() => {
     const el = gl.domElement
     const s = state.current
@@ -52,36 +62,11 @@ export function CameraRig() {
     let lastX = 0
     let lastY = 0
     let activePointer = -1
+    const touches = new Map<number, { x: number; y: number }>()
+    let pinchDist = 0
+    let pinchMid = { x: 0, y: 0 }
 
-    const onPointerDown = (e: PointerEvent) => {
-      if (e.button === 2 || e.button === 1) {
-        mode = e.button === 1 ? 'rotate' : 'pan'
-      } else if (e.button === 0 && e.altKey) {
-        mode = 'rotate'
-      } else {
-        return
-      }
-      lastX = e.clientX
-      lastY = e.clientY
-      activePointer = e.pointerId
-      el.setPointerCapture(e.pointerId)
-      el.style.cursor = mode === 'pan' ? 'grabbing' : 'move'
-      e.preventDefault()
-    }
-
-    const onPointerMove = (e: PointerEvent) => {
-      if (!mode || e.pointerId !== activePointer) return
-      const dx = e.clientX - lastX
-      const dy = e.clientY - lastY
-      lastX = e.clientX
-      lastY = e.clientY
-
-      if (mode === 'rotate') {
-        s.theta -= dx * 0.005
-        s.phi = clamp(s.phi - dy * 0.004, MIN_PHI, MAX_PHI)
-        return
-      }
-
+    const panBy = (dx: number, dy: number) => {
       const perspective = camera as THREE.PerspectiveCamera
       const scale =
         (2 * Math.tan(THREE.MathUtils.degToRad(perspective.fov / 2)) * s.dist) /
@@ -99,11 +84,83 @@ export function CameraRig() {
       // Vertical pan is inverted on purpose: dragging down should pull the map down
       // (grab-the-paper feel) instead of pushing the world forward.
       s.target.addScaledVector(forward, (dy * scale) / Math.max(0.35, Math.sin(s.phi)))
-      s.target.x = clamp(s.target.x, -3400, 3400)
-      s.target.z = clamp(s.target.z, -3400, 3400)
+      const bound = Math.max(400, useEditor.getState().doc.world.size / 2 - 250)
+      s.target.x = clamp(s.target.x, -bound, bound)
+      s.target.z = clamp(s.target.z, -bound, bound)
+    }
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') {
+        touches.set(e.pointerId, { x: e.clientX, y: e.clientY })
+        if (touches.size >= 2) {
+          mode = null
+          const [p, q] = [...touches.values()]
+          pinchDist = Math.hypot(q.x - p.x, q.y - p.y)
+          pinchMid = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }
+          el.setPointerCapture(e.pointerId)
+          e.preventDefault()
+        }
+        return
+      }
+      if (e.button === 2 || e.button === 1) {
+        mode = e.button === 1 ? 'rotate' : 'pan'
+      } else if (e.button === 0 && e.altKey) {
+        mode = 'rotate'
+      } else {
+        return
+      }
+      lastX = e.clientX
+      lastY = e.clientY
+      activePointer = e.pointerId
+      el.setPointerCapture(e.pointerId)
+      el.style.cursor = mode === 'pan' ? 'grabbing' : 'move'
+      e.preventDefault()
+    }
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') {
+        if (!touches.has(e.pointerId)) return
+        touches.set(e.pointerId, { x: e.clientX, y: e.clientY })
+        if (touches.size >= 2) {
+          const [p, q] = [...touches.values()]
+          const distance = Math.max(1, Math.hypot(q.x - p.x, q.y - p.y))
+          const mid = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }
+          if (pinchDist > 0) {
+            const next = clamp(s.dist * (pinchDist / distance), MIN_DIST, MAX_DIST)
+            if (Math.abs(next - s.dist) > 0.5) {
+              s.dist = next
+              useEditor.getState().setViewDist(next)
+            }
+          }
+          panBy(mid.x - pinchMid.x, mid.y - pinchMid.y)
+          pinchDist = distance
+          pinchMid = mid
+          e.preventDefault()
+        }
+        return
+      }
+      if (!mode || e.pointerId !== activePointer) return
+      const dx = e.clientX - lastX
+      const dy = e.clientY - lastY
+      lastX = e.clientX
+      lastY = e.clientY
+
+      if (mode === 'rotate') {
+        s.theta -= dx * 0.005
+        s.phi = clamp(s.phi - dy * 0.004, MIN_PHI, MAX_PHI)
+        return
+      }
+
+      panBy(dx, dy)
     }
 
     const endMode = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') {
+        touches.delete(e.pointerId)
+        if (touches.size < 2) pinchDist = 0
+        if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId)
+        return
+      }
       if (!mode) return
       mode = null
       if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId)

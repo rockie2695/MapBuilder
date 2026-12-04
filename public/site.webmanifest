@@ -1,0 +1,18 @@
+{
+  "name": "灰烬地图工坊",
+  "short_name": "地图工坊",
+  "description": "在浏览器中绘制 3D 奇幻地图：城市、道路、河流、森林、山脉与区域。",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#15110d",
+  "theme_color": "#15110d",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

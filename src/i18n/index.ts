@@ -1,7 +1,7 @@
 import i18n from 'i18next'
 import LanguageDetector from 'i18next-browser-languagedetector'
 import { initReactI18next } from 'react-i18next'
-import type { AreaKind, CityKind, RoadKind, Tool } from '../map/types'
+import type { AreaKind, CityKind, MountainVariant, RoadKind, Tool } from '../map/types'
 import { en, sc, tc } from './resources'
 
 export type Language = 'sc' | 'tc' | 'en'
@@ -72,6 +72,7 @@ export const CITY_KIND_KEY = {
   city: 'cityKind.city',
   town: 'cityKind.town',
   port: 'cityKind.port',
+  pass: 'cityKind.pass',
 } as const
 
 export const ROAD_KIND_KEY = {
@@ -86,6 +87,21 @@ export const AREA_KIND_KEY = {
   water: 'areaKind.water',
   desert: 'areaKind.desert',
   grass: 'areaKind.grass',
+  farm: 'areaKind.farm',
+  territory: 'areaKind.territory',
+} as const
+
+export const MOUNTAIN_VARIANT_KEY = {
+  snow: 'mountainVariant.snow',
+  forest: 'mountainVariant.forest',
+  grass: 'mountainVariant.grass',
+  barren: 'mountainVariant.barren',
+} as const
+
+export const LIGHTING_KEY = {
+  day: 'lighting.day',
+  dusk: 'lighting.dusk',
+  night: 'lighting.night',
 } as const
 
 export function toolLabel(tool: Tool): string {
@@ -102,6 +118,10 @@ export function roadKindLabel(kind: RoadKind): string {
 
 export function areaKindLabel(kind: AreaKind): string {
   return i18n.t(AREA_KIND_KEY[kind])
+}
+
+export function mountainVariantLabel(variant: MountainVariant): string {
+  return i18n.t(MOUNTAIN_VARIANT_KEY[variant])
 }
 
 export default i18n

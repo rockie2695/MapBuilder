@@ -1,5 +1,6 @@
 import i18n from '../i18n'
 import type { MapDoc } from '../map/types'
+import { CITY_DEFAULT_COLOR, WORLD_DEFAULT_GRID, WORLD_DEFAULT_SIZE } from '../map/types'
 
 function now(): string {
   return new Date().toISOString()
@@ -10,7 +11,7 @@ export function createEmptyDoc(name = i18n.t('defaults.untitled')): MapDoc {
   return {
     version: 1,
     meta: { name, createdAt: t, updatedAt: t },
-    world: { size: 4000 },
+    world: { size: WORLD_DEFAULT_SIZE, grid: WORLD_DEFAULT_GRID },
     cities: [],
     roads: [],
     rivers: [],
@@ -21,13 +22,14 @@ export function createEmptyDoc(name = i18n.t('defaults.untitled')): MapDoc {
 export function createDemoDoc(): MapDoc {
   const doc = createEmptyDoc('灰烬海岸')
   doc.cities = [
-    { id: 'c_harbor', name: '白港', x: -1180, z: 760, kind: 'port', size: 1.35, color: '#f6e7c5' },
-    { id: 'c_forge', name: '铁炉城', x: -180, z: 180, kind: 'city', size: 1.5, color: '#f6e7c5' },
-    { id: 'c_moon', name: '银月镇', x: 760, z: -260, kind: 'town', size: 1.0, color: '#f6e7c5' },
-    { id: 'c_cangwu', name: '苍梧', x: -980, z: -560, kind: 'town', size: 1.0, color: '#f6e7c5' },
-    { id: 'c_east', name: '东门', x: 1180, z: 640, kind: 'city', size: 1.25, color: '#f6e7c5' },
-    { id: 'c_fog', name: '雾谷', x: 60, z: -980, kind: 'town', size: 0.95, color: '#f6e7c5' },
-    { id: 'c_stone', name: '青石镇', x: 420, z: 1020, kind: 'town', size: 0.9, color: '#f6e7c5' },
+    { id: 'c_harbor', name: '白港', x: -1180, z: 760, kind: 'port', size: 1.35, color: CITY_DEFAULT_COLOR.port },
+    { id: 'c_forge', name: '铁炉城', x: -180, z: 180, kind: 'city', size: 1.5, color: CITY_DEFAULT_COLOR.city },
+    { id: 'c_moon', name: '银月镇', x: 760, z: -260, kind: 'town', size: 1.0, color: CITY_DEFAULT_COLOR.town },
+    { id: 'c_cangwu', name: '苍梧', x: -980, z: -560, kind: 'town', size: 1.0, color: '#7a4a3a' },
+    { id: 'c_east', name: '东门', x: 1180, z: 640, kind: 'city', size: 1.25, color: '#9a5138' },
+    { id: 'c_fog', name: '雾谷', x: 60, z: -980, kind: 'town', size: 0.95, color: '#5f4d3a' },
+    { id: 'c_stone', name: '青石镇', x: 420, z: 1020, kind: 'town', size: 0.9, color: '#71523a' },
+    { id: 'c_pass', name: '石鸦关', x: -120, z: -980, kind: 'pass', size: 1.15, color: '#6f6250' },
   ]
   doc.roads = [
     { id: 'r_1', a: 'c_harbor', b: 'c_forge', via: [{ x: -720, z: 340 }], kind: 'land', width: 18, smooth: true },
@@ -37,6 +39,7 @@ export function createDemoDoc(): MapDoc {
     { id: 'r_5', a: 'c_cangwu', b: 'c_fog', via: [{ x: -520, z: -860 }], kind: 'land', width: 14, smooth: true },
     { id: 'r_6', a: 'c_fog', b: 'c_moon', via: [{ x: 360, z: -720 }], kind: 'land', width: 14, smooth: true },
     { id: 'r_7', a: 'c_stone', b: 'c_east', via: [{ x: 900, z: 900 }], kind: 'land', width: 14, smooth: true },
+    { id: 'r_8', a: 'c_fog', b: 'c_pass', via: [{ x: -30, z: -930 }], kind: 'land', width: 16, smooth: true },
   ]
   doc.rivers = [
     {
@@ -91,6 +94,7 @@ export function createDemoDoc(): MapDoc {
       density: 0.8,
       color: '#3f6b45',
       opacity: 0.72,
+      rounded: false,
     },
     {
       id: 'a_mountain',
@@ -109,6 +113,8 @@ export function createDemoDoc(): MapDoc {
       density: 0.62,
       color: '#8b7a63',
       opacity: 0.7,
+      variant: 'snow',
+      rounded: false,
     },
     {
       id: 'a_lake',
@@ -125,6 +131,7 @@ export function createDemoDoc(): MapDoc {
       density: 0.5,
       color: '#4f86a8',
       opacity: 0.6,
+      rounded: true,
     },
     {
       id: 'a_desert',
@@ -141,6 +148,7 @@ export function createDemoDoc(): MapDoc {
       density: 0.35,
       color: '#c8a866',
       opacity: 0.55,
+      rounded: false,
     },
     {
       id: 'a_grass',
@@ -158,6 +166,41 @@ export function createDemoDoc(): MapDoc {
       density: 0.9,
       color: '#8fa05a',
       opacity: 0.4,
+      rounded: true,
+    },
+    {
+      id: 'a_farm',
+      name: '金穗平原',
+      kind: 'farm',
+      polygon: [
+        { x: -820, z: 920 },
+        { x: -400, z: 800 },
+        { x: -360, z: 1200 },
+        { x: -760, z: 1300 },
+        { x: -880, z: 1150 },
+      ],
+      holes: [],
+      density: 0.7,
+      color: '#b99a55',
+      opacity: 0.5,
+      rounded: true,
+    },
+    {
+      id: 'a_realm',
+      name: '灰烬王国',
+      kind: 'territory',
+      polygon: [
+        { x: -1750, z: -1550 },
+        { x: 1900, z: -1650 },
+        { x: 1950, z: 1150 },
+        { x: -1700, z: 1450 },
+        { x: -1900, z: 250 },
+      ],
+      holes: [],
+      density: 0,
+      color: '#a4473f',
+      opacity: 0.16,
+      rounded: true,
     },
   ]
   return doc

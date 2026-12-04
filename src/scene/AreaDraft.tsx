@@ -2,7 +2,6 @@ import { useEffect, useMemo } from 'react'
 import { Line } from '@react-three/drei'
 import type { ThreeEvent } from '@react-three/fiber'
 import type { Vec2 } from '../map/types'
-import { AREA_DEFAULT_COLOR } from '../map/types'
 import { shapeGeometryFromPolygon } from '../map/geometry'
 import { useEditor } from '../store/editor'
 
@@ -14,7 +13,7 @@ export function AreaDraft() {
 
 function AreaDraftInner({ draft }: { draft: Vec2[] }) {
   const cursor = useEditor((s) => s.cursor)
-  const kind = useEditor((s) => s.areaKind)
+  const areaColor = useEditor((s) => s.areaColor)
 
   const points = useMemo<Vec2[]>(() => [...draft, cursor], [draft, cursor])
 
@@ -39,7 +38,7 @@ function AreaDraftInner({ draft }: { draft: Vec2[] }) {
       {geometry && (
         <mesh geometry={geometry} position={[0, 1, 0]} renderOrder={3}>
           <meshBasicMaterial
-            color={AREA_DEFAULT_COLOR[kind]}
+            color={areaColor}
             transparent
             opacity={0.32}
             depthWrite={false}

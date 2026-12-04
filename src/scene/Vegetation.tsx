@@ -3,7 +3,7 @@ import type { RefObject } from 'react'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { Area, Vec2 } from '../map/types'
-import { polygonArea, scatterPoints } from '../map/geometry'
+import { areaHoleOutlines, areaOutline, polygonArea, scatterPoints } from '../map/geometry'
 import { hashString, mulberry32 } from '../map/util'
 
 const TRUNK_GEO = new THREE.CylinderGeometry(1.5, 2.2, 10, 5)
@@ -127,26 +127,33 @@ function useInstanceColors<T extends InstanceItem>(
   }, [ref, items, tint])
 }
 
-function forestCount(area: Area): number {
-  return Math.min(1600, Math.max(8, Math.round((polygonArea(area.polygon) / 1500) * area.density)))
+function forestCount(footprint: number, density: number): number {
+  return Math.min(1600, Math.max(8, Math.round((footprint / 1500) * density)))
 }
 
-function mountainCount(area: Area): number {
-  return Math.min(420, Math.max(4, Math.round((polygonArea(area.polygon) / 2600) * area.density)))
+function mountainCount(footprint: number, density: number): number {
+  return Math.min(420, Math.max(4, Math.round((footprint / 2600) * density)))
 }
 
-function grassCount(area: Area): number {
-  return Math.min(2800, Math.max(24, Math.round((polygonArea(area.polygon) / 420) * area.density)))
+function grassCount(footprint: number, density: number): number {
+  return Math.min(2800, Math.max(24, Math.round((footprint / 420) * density)))
 }
 
 export function Forest({ area }: { area: Area }) {
   const polyKey = JSON.stringify(area.polygon)
   const holesKey = JSON.stringify(area.holes)
+  const { density, id } = area
+
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const outline = useMemo(() => areaOutline(area), [polyKey, area.rounded])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const holes = useMemo(() => areaHoleOutlines(area), [holesKey, area.rounded])
+  const footprint = polygonArea(outline)
 
   const trees = useMemo(() => {
-    const count = forestCount(area)
-    const points: Vec2[] = scatterPoints(area.polygon, area.holes, count, hashString(area.id))
-    const rnd = mulberry32(hashString(area.id) ^ 0x51ed)
+    const count = forestCount(footprint, density)
+    const points = scatterPoints(outline, holes, count, hashString(id))
+    const rnd = mulberry32(hashString(id) ^ 0x51ed)
     return points.map((p) => ({
       x: p.x,
       z: p.z,
@@ -154,8 +161,7 @@ export function Forest({ area }: { area: Area }) {
       rot: rnd() * Math.PI * 2,
       hue: rnd(),
     }))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [polyKey, holesKey, area.density, area.id])
+  }, [outline, holes, footprint, density, id])
 
   const trunkRef = useRef<THREE.InstancedMesh>(null)
   const leafRef = useRef<THREE.InstancedMesh>(null)
@@ -199,30 +205,39 @@ interface Peak extends InstanceItem {
 export function Mountain({ area }: { area: Area }) {
   const polyKey = JSON.stringify(area.polygon)
   const holesKey = JSON.stringify(area.holes)
+  const variant = area.variant ?? 'snow'
+  const { density, id } = area
+
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const outline = useMemo(() => areaOutline(area), [polyKey, area.rounded])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const holes = useMemo(() => areaHoleOutlines(area), [holesKey, area.rounded])
+  const footprint = polygonArea(outline)
 
   const peaks = useMemo<Peak[]>(() => {
-    const count = mountainCount(area)
-    const points = scatterPoints(area.polygon, area.holes, count, hashString(area.id) ^ 0x2f1b)
-    const rnd = mulberry32(hashString(area.id) ^ 0x7a3d)
+    const count = mountainCount(footprint, density)
+    const points = scatterPoints(outline, holes, count, hashString(id) ^ 0x2f1b)
+    const rnd = mulberry32(hashString(id) ^ 0x7a3d)
     return points.map((p) => {
       const scale = 0.55 + rnd() * 1.05
+      const isGrass = variant === 'grass'
+      const isBarren = variant === 'barren'
       return {
         x: p.x,
         z: p.z,
         scale,
-        sx: scale * (0.78 + rnd() * 0.5),
-        sy: scale * (0.8 + rnd() * 0.55),
+        sx: scale * (0.78 + rnd() * 0.5) * (isBarren ? 1.08 : 1),
+        sy: scale * (0.8 + rnd() * 0.55) * (isGrass ? 0.72 : 1) * (isBarren ? 1.12 : 1),
         rot: rnd() * Math.PI * 2,
         hue: rnd(),
       }
     })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [polyKey, holesKey, area.density, area.id])
+  }, [outline, holes, footprint, density, id, variant])
 
   const foothills = useMemo<Peak[]>(() => {
-    const rnd = mulberry32(hashString(area.id) ^ 0x9c21)
+    const rnd = mulberry32(hashString(id) ^ 0x9c21)
     return peaks.flatMap((peak) => {
-      const n = 1 + Math.floor(rnd() * 2)
+      const n = 1 + Math.floor(rnd() * 2) + (variant === 'barren' ? 1 : 0)
       return Array.from({ length: n }, () => {
         const angle = rnd() * Math.PI * 2
         const dist = 20 + rnd() * 26
@@ -238,35 +253,96 @@ export function Mountain({ area }: { area: Area }) {
         }
       })
     })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [peaks])
+  }, [peaks, variant, id])
+
+  const trees = useMemo(() => {
+    if (variant !== 'forest') return []
+    const count = Math.min(520, Math.max(4, Math.round(forestCount(footprint, density) * 0.35)))
+    const points = scatterPoints(outline, holes, count, hashString(id) ^ 0x51ed)
+    const rnd = mulberry32(hashString(id) ^ 0x71c3)
+    return points.map((p) => ({
+      x: p.x,
+      z: p.z,
+      scale: 0.55 + rnd() * 0.55,
+      rot: rnd() * Math.PI * 2,
+      hue: rnd(),
+    }))
+  }, [variant, outline, holes, footprint, density, id])
+
+  const tufts = useMemo(() => {
+    if (variant !== 'grass') return []
+    const count = Math.min(1400, Math.max(8, Math.round(grassCount(footprint, density) * 0.35)))
+    const points = scatterPoints(outline, holes, count, hashString(id) ^ 0x3dd7)
+    const rnd = mulberry32(hashString(id) ^ 0x6c11)
+    return points.map((p) => ({
+      x: p.x,
+      z: p.z,
+      scale: 0.5 + rnd() * 0.7,
+      rot: rnd() * Math.PI * 2,
+      hue: rnd(),
+    }))
+  }, [variant, outline, holes, footprint, density, id])
 
   const rockRef = useRef<THREE.InstancedMesh>(null)
-  const snowRef = useRef<THREE.InstancedMesh>(null)
+  const capRef = useRef<THREE.InstancedMesh>(null)
   const footRef = useRef<THREE.InstancedMesh>(null)
+  const treeTrunkRef = useRef<THREE.InstancedMesh>(null)
+  const treeLeafRef = useRef<THREE.InstancedMesh>(null)
+  const grassRef = useRef<THREE.InstancedMesh>(null)
 
   useInstanceTransform(rockRef, peaks)
-  useInstanceTransform(snowRef, peaks)
+  useInstanceTransform(capRef, peaks)
   useInstanceTransform(footRef, foothills)
+  useInstanceTransform(treeTrunkRef, trees)
+  useInstanceTransform(treeLeafRef, trees)
+  useInstanceTransform(grassRef, tufts)
 
   const rockTint = useMemo(() => {
     const color = new THREE.Color()
-    return (item: { hue: number }) => color.setHSL(0.08, 0.14, 0.3 + item.hue * 0.16)
-  }, [])
+    return (item: { hue: number }) => {
+      if (variant === 'forest') return color.setHSL(0.27, 0.2, 0.22 + item.hue * 0.12)
+      if (variant === 'grass') return color.setHSL(0.21, 0.22, 0.28 + item.hue * 0.14)
+      if (variant === 'barren') return color.setHSL(0.07, 0.27, 0.26 + item.hue * 0.15)
+      return color.setHSL(0.08, 0.14, 0.3 + item.hue * 0.16)
+    }
+  }, [variant])
 
-  const snowTint = useMemo(() => {
+  const capTint = useMemo(() => {
     const color = new THREE.Color()
-    return (item: { hue: number }) => color.setHSL(0.1, 0.06, 0.86 + item.hue * 0.1)
-  }, [])
+    return (item: { hue: number }) => {
+      if (variant === 'forest') return color.setHSL(0.29, 0.32, 0.2 + item.hue * 0.09)
+      if (variant === 'grass') return color.setHSL(0.22, 0.38, 0.4 + item.hue * 0.12)
+      return color.setHSL(0.1, 0.06, 0.86 + item.hue * 0.1)
+    }
+  }, [variant])
 
   const footTint = useMemo(() => {
     const color = new THREE.Color()
-    return (item: { hue: number }) => color.setHSL(0.09, 0.12, 0.26 + item.hue * 0.14)
+    return (item: { hue: number }) => {
+      if (variant === 'forest') return color.setHSL(0.26, 0.2, 0.18 + item.hue * 0.1)
+      if (variant === 'grass') return color.setHSL(0.2, 0.24, 0.24 + item.hue * 0.12)
+      if (variant === 'barren') return color.setHSL(0.06, 0.3, 0.22 + item.hue * 0.12)
+      return color.setHSL(0.09, 0.12, 0.26 + item.hue * 0.14)
+    }
+  }, [variant])
+
+  const treeTint = useMemo(() => {
+    const color = new THREE.Color()
+    return (item: { hue: number }) =>
+      color.setHSL(0.3 + (item.hue - 0.5) * 0.06, 0.36, 0.15 + item.hue * 0.1)
+  }, [])
+
+  const tuftTint = useMemo(() => {
+    const color = new THREE.Color()
+    return (item: { hue: number }) =>
+      color.setHSL(0.22 + item.hue * 0.08, 0.34 + item.hue * 0.12, 0.3 + item.hue * 0.16)
   }, [])
 
   useInstanceColors(rockRef, peaks, rockTint)
-  useInstanceColors(snowRef, peaks, snowTint)
+  useInstanceColors(capRef, peaks, capTint)
   useInstanceColors(footRef, foothills, footTint)
+  useInstanceColors(treeLeafRef, trees, treeTint)
+  useInstanceColors(grassRef, tufts, tuftTint)
 
   if (!peaks.length) return null
 
@@ -279,12 +355,14 @@ export function Mountain({ area }: { area: Area }) {
         receiveShadow
         frustumCulled={false}
       />
-      <instancedMesh
-        ref={snowRef}
-        args={[SNOW_GEO, SNOW_MAT, peaks.length]}
-        castShadow
-        frustumCulled={false}
-      />
+      {variant !== 'barren' && (
+        <instancedMesh
+          ref={capRef}
+          args={[SNOW_GEO, SNOW_MAT, peaks.length]}
+          castShadow
+          frustumCulled={false}
+        />
+      )}
       <instancedMesh
         ref={footRef}
         args={[FOOT_GEO, ROCK_MAT, foothills.length]}
@@ -292,6 +370,32 @@ export function Mountain({ area }: { area: Area }) {
         receiveShadow
         frustumCulled={false}
       />
+      {trees.length > 0 && (
+        <>
+          <instancedMesh
+            ref={treeTrunkRef}
+            args={[TRUNK_GEO, TRUNK_MAT, trees.length]}
+            castShadow
+            receiveShadow
+            frustumCulled={false}
+          />
+          <instancedMesh
+            ref={treeLeafRef}
+            args={[FOLIAGE_GEO, FOLIAGE_MAT, trees.length]}
+            castShadow
+            receiveShadow
+            frustumCulled={false}
+          />
+        </>
+      )}
+      {tufts.length > 0 && (
+        <instancedMesh
+          ref={grassRef}
+          args={[GRASS_GEO, GRASS_MAT, tufts.length]}
+          receiveShadow
+          frustumCulled={false}
+        />
+      )}
     </group>
   )
 }
@@ -303,11 +407,18 @@ interface Tuft extends InstanceItem {
 export function Grass({ area }: { area: Area }) {
   const polyKey = JSON.stringify(area.polygon)
   const holesKey = JSON.stringify(area.holes)
+  const { density, id } = area
+
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const outline = useMemo(() => areaOutline(area), [polyKey, area.rounded])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const holes = useMemo(() => areaHoleOutlines(area), [holesKey, area.rounded])
+  const footprint = polygonArea(outline)
 
   const tufts = useMemo<Tuft[]>(() => {
-    const count = grassCount(area)
-    const points: Vec2[] = scatterPoints(area.polygon, area.holes, count, hashString(area.id) ^ 0x3dd7)
-    const rnd = mulberry32(hashString(area.id) ^ 0x6c11)
+    const count = grassCount(footprint, density)
+    const points: Vec2[] = scatterPoints(outline, holes, count, hashString(id) ^ 0x3dd7)
+    const rnd = mulberry32(hashString(id) ^ 0x6c11)
     return points.map((p) => ({
       x: p.x,
       z: p.z,
@@ -315,8 +426,7 @@ export function Grass({ area }: { area: Area }) {
       rot: rnd() * Math.PI * 2,
       hue: rnd(),
     }))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [polyKey, holesKey, area.density, area.id])
+  }, [outline, holes, footprint, density, id])
 
   const ref = useRef<THREE.InstancedMesh>(null)
   useInstanceTransform(ref, tufts)

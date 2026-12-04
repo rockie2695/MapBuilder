@@ -1,20 +1,36 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useEditor } from '../store/editor'
 import {
   AREA_KINDS,
   CITY_KINDS,
+  GRID_MAX,
+  GRID_MIN,
+  LIGHTING_KINDS,
+  MOUNTAIN_VARIANTS,
   ROAD_KINDS,
+  WORLD_MAX_SIZE,
+  WORLD_MIN_SIZE,
   type Area,
   type AreaKind,
   type City,
   type CityKind,
+  type Lighting,
+  type MountainVariant,
   type Road,
   type RoadKind,
   type River,
+  type Selection,
 } from '../map/types'
-import { polygonArea, longestSegmentIndex } from '../map/geometry'
-import { AREA_KIND_KEY, CITY_KIND_KEY, ROAD_KIND_KEY } from '../i18n'
+import { polygonArea, polygonCentroid, longestSegmentIndex, roadEndpoints } from '../map/geometry'
+import {
+  AREA_KIND_KEY,
+  CITY_KIND_KEY,
+  LIGHTING_KEY,
+  MOUNTAIN_VARIANT_KEY,
+  ROAD_KIND_KEY,
+  areaKindLabel,
+} from '../i18n'
 import {
   colorInput,
   dangerButton,
@@ -33,6 +49,7 @@ const DOT: Record<string, string> = {
   city: 'bg-[#f0d9a4]',
   town: 'bg-[#c9a06a]',
   port: 'bg-[#7fc4d8]',
+  pass: 'bg-[#b8a88c]',
   road: 'bg-gold',
   river: 'bg-[#5b9cc0]',
   forest: 'bg-[#4f8a58]',
@@ -40,23 +57,102 @@ const DOT: Record<string, string> = {
   water: 'bg-[#5b9cc0]',
   desert: 'bg-[#d2b071]',
   grass: 'bg-[#8fa05a]',
+  farm: 'bg-[#c9a24a]',
+  territory: 'bg-[#a4473f]',
 }
 
 export function Inspector() {
   const { t } = useTranslation()
   const selection = useEditor((s) => s.selection)
   const doc = useEditor((s) => s.doc)
+  const inspectorOpen = useEditor((s) => s.inspectorOpen)
+  const setInspectorOpen = useEditor((s) => s.setInspectorOpen)
 
   const city = selection?.type === 'city' ? doc.cities.find((c) => c.id === selection.id) : undefined
   const road = selection?.type === 'road' ? doc.roads.find((r) => r.id === selection.id) : undefined
   const river = selection?.type === 'river' ? doc.rivers.find((r) => r.id === selection.id) : undefined
   const area = selection?.type === 'area' ? doc.areas.find((a) => a.id === selection.id) : undefined
 
+  const lighting = useEditor((s) => s.lighting)
+  const setLighting = useEditor((s) => s.setLighting)
+  const focusOn = useEditor((s) => s.focusOn)
+  const setSelection = useEditor((s) => s.setSelection)
+
+  const objectRows = useMemo(() => {
+    const rows: {
+      key: string
+      type: NonNullable<Selection>['type']
+      id: string
+      name: string
+      x: number
+      z: number
+      kind: string
+    }[] = []
+
+    doc.cities.forEach((c, i) => {
+      rows.push({
+        key: `c${c.id}`,
+        type: 'city',
+        id: c.id,
+        name: c.name || `${t('inspector.city.heading')} ${i + 1}`,
+        x: c.x,
+        z: c.z,
+        kind: c.kind,
+      })
+    })
+    doc.roads.forEach((r, i) => {
+      const ends = roadEndpoints(r, doc.cities)
+      rows.push({
+        key: `r${r.id}`,
+        type: 'road',
+        id: r.id,
+        name: `${t('inspector.road.heading')} ${i + 1} · ${t(ROAD_KIND_KEY[r.kind])}`,
+        x: ends ? (ends.a.x + ends.b.x) / 2 : 0,
+        z: ends ? (ends.a.z + ends.b.z) / 2 : 0,
+        kind: 'road',
+      })
+    })
+    doc.rivers.forEach((rv, i) => {
+      const center = polygonCentroid(rv.points)
+      rows.push({
+        key: `v${rv.id}`,
+        type: 'river',
+        id: rv.id,
+        name: rv.name || `${t('inspector.river.heading')} ${i + 1}`,
+        x: center.x,
+        z: center.z,
+        kind: 'river',
+      })
+    })
+    doc.areas.forEach((a) => {
+      const center = polygonCentroid(a.polygon)
+      rows.push({
+        key: `a${a.id}`,
+        type: 'area',
+        id: a.id,
+        name: a.name || areaKindLabel(a.kind),
+        x: center.x,
+        z: center.z,
+        kind: a.kind,
+      })
+    })
+    return rows
+  }, [doc, t])
+
   return (
     <aside
-      className={`inspector-scroll absolute top-3.5 right-3.5 bottom-[58px] z-10 flex w-[296px] flex-col gap-3 overflow-y-auto rounded-[14px] border border-line p-4 pt-[18px] shadow-[0_18px_46px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,238,196,0.07)] backdrop-blur-[10px] max-[900px]:w-[250px]`}
+      className={`inspector-scroll absolute top-3.5 right-3.5 bottom-[58px] z-10 flex w-[296px] flex-col gap-3 overflow-y-auto rounded-[14px] border border-line p-4 pt-[18px] shadow-[0_18px_46px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,238,196,0.07)] backdrop-blur-[10px] transition-[transform,opacity] duration-200 max-[1023px]:top-2.5 max-[1023px]:right-2.5 max-[1023px]:bottom-2.5 max-[1023px]:z-40 max-[1023px]:w-[min(86vw,320px)] ${
+        inspectorOpen ? '' : 'max-[1023px]:pointer-events-none max-[1023px]:translate-x-[calc(100%+0.75rem)] max-[1023px]:opacity-0'
+      }`}
       style={{ background: 'linear-gradient(180deg, rgba(41,33,25,0.95), rgba(23,18,14,0.96))' }}
     >
+      <button
+        className="mb-1 hidden self-end rounded-lg border border-line bg-black/20 px-2.5 py-1 text-[12px] text-text-warm max-[1023px]:inline-flex"
+        onClick={() => setInspectorOpen(false)}
+      >
+        {t('actions.close')}
+      </button>
+
       {!selection && (
         <>
           <h2 className={panelTitle}>{t('inspector.overview')}</h2>
@@ -65,6 +161,50 @@ export function Inspector() {
             value={doc.meta.name}
             onCommit={(name) => useEditor.getState().setDocName(name)}
           />
+          <div className="grid grid-cols-2 gap-2">
+            <NumberField
+              label={t('fields.mapSize')}
+              value={doc.world.size}
+              min={WORLD_MIN_SIZE}
+              max={WORLD_MAX_SIZE}
+              step={100}
+              onCommit={(size) => useEditor.getState().setWorld({ size })}
+            />
+            <NumberField
+              label={t('fields.gridSize')}
+              value={doc.world.grid}
+              min={GRID_MIN}
+              max={GRID_MAX}
+              step={10}
+              onCommit={(grid) => useEditor.getState().setWorld({ grid })}
+            />
+          </div>
+          <SelectField
+            label={t('fields.atmosphere')}
+            value={lighting}
+            options={LIGHTING_KINDS.map((kind) => ({ value: kind, label: t(LIGHTING_KEY[kind]) }))}
+            onChange={(value) => setLighting(value as Lighting)}
+          />
+          <h3 className={sectionTitle}>{t('inspector.layers.title')}</h3>
+          <div className="inspector-scroll flex max-h-[176px] flex-col gap-1 overflow-y-auto pr-0.5">
+            {objectRows.slice(0, 24).map((row) => (
+              <button
+                key={row.key}
+                className="flex shrink-0 items-center gap-2 rounded-lg border border-transparent bg-black/15 px-2 py-1.5 text-left text-[12.5px] text-text-warm transition-colors hover:border-line hover:bg-black/30"
+                onClick={() => {
+                  setSelection({ type: row.type, id: row.id })
+                  focusOn(row.x, row.z)
+                }}
+              >
+                <Circle kind={row.kind} />
+                <span className="truncate">{row.name}</span>
+              </button>
+            ))}
+            {objectRows.length === 0 && <div className={metaLine}>{t('inspector.layers.empty')}</div>}
+            {objectRows.length > 24 && (
+              <div className={metaLine}>+{objectRows.length - 24}</div>
+            )}
+          </div>
           <div className="grid grid-cols-4 gap-2">
             <Stat value={doc.cities.length} label={t('inspector.stats.cities')} />
             <Stat value={doc.roads.length} label={t('inspector.stats.roads')} />
@@ -87,6 +227,8 @@ export function Inspector() {
             <li>{t('inspector.tips.road')}</li>
             <li>{t('inspector.tips.river')}</li>
             <li>{t('inspector.tips.area')}</li>
+            <li>{t('inspector.tips.farm')}</li>
+            <li>{t('inspector.tips.territory')}</li>
             <li>
               {t('inspector.tips.via')}
             </li>
@@ -160,14 +302,19 @@ function RoadPanel({ road }: { road: Road }) {
   const { t } = useTranslation()
   const patch = useEditor((s) => s.patchRoad)
   const patchLive = useEditor((s) => s.patchRoadLive)
+  const cities = useEditor((s) => s.doc.cities)
   const remove = () => useEditor.getState().deleteSelection()
 
+  const ends = roadEndpoints(road, cities)
+  const endpointName = (cityId: string | null, point: { x: number; z: number } | undefined) => {
+    if (cityId) return cities.find((c) => c.id === cityId)?.name ?? t('inspector.road.missingCity')
+    return point ? t('inspector.road.freePoint') : t('inspector.road.freePoint')
+  }
+
   const addMidpoint = () => {
+    if (!ends) return
     const store = useEditor.getState()
-    const a = store.doc.cities.find((c) => c.id === road.a)
-    const b = store.doc.cities.find((c) => c.id === road.b)
-    if (!a || !b) return
-    const anchors = [a, ...road.via, b]
+    const anchors = [ends.a, ...road.via, ends.b]
     const best = longestSegmentIndex(anchors)
     const from = anchors[best]
     const to = anchors[best + 1]
@@ -179,6 +326,12 @@ function RoadPanel({ road }: { road: Road }) {
       <h2 className={panelTitle}>
         <Circle kind="road" /> {t('inspector.road.heading')}
       </h2>
+      <div className={metaLine}>
+        {t('inspector.road.ends', {
+          from: endpointName(road.a, road.start),
+          to: endpointName(road.b, road.end),
+        })}
+      </div>
       <SelectField
         label={t('fields.type')}
         value={road.kind}
@@ -295,15 +448,37 @@ function AreaPanel({ area }: { area: Area }) {
         options={AREA_KINDS.map((k) => ({ value: k, label: t(AREA_KIND_KEY[k]) }))}
         onChange={(kind) => patch(area.id, { kind: kind as AreaKind })}
       />
-      <RangeField
-        label={t('fields.density')}
-        value={area.density}
-        min={0}
-        max={1}
-        step={0.02}
-        format={(v) => `${Math.round(v * 100)}%`}
-        onChange={(density) => patchLive(area.id, { density })}
-      />
+      {area.kind === 'mountain' && (
+        <SelectField
+          label={t('fields.variant')}
+          value={area.variant ?? 'snow'}
+          options={MOUNTAIN_VARIANTS.map((variant) => ({
+            value: variant,
+            label: t(MOUNTAIN_VARIANT_KEY[variant]),
+          }))}
+          onChange={(variant) => patch(area.id, { variant: variant as MountainVariant })}
+        />
+      )}
+      <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-text-warm select-none">
+        <input
+          type="checkbox"
+          className="size-[15px] accent-gold"
+          checked={area.rounded}
+          onChange={(e) => patch(area.id, { rounded: e.target.checked })}
+        />
+        <span>{t('fields.rounded')}</span>
+      </label>
+      {area.kind !== 'territory' && (
+        <RangeField
+          label={t('fields.density')}
+          value={area.density}
+          min={0}
+          max={1}
+          step={0.02}
+          format={(v) => `${Math.round(v * 100)}%`}
+          onChange={(density) => patchLive(area.id, { density })}
+        />
+      )}
       <RangeField
         label={t('fields.opacity')}
         value={area.opacity}
@@ -324,6 +499,57 @@ function AreaPanel({ area }: { area: Area }) {
 }
 
 /* ---------- small fields ---------- */
+
+function NumberField({
+  label,
+  value,
+  min,
+  max,
+  step,
+  onCommit,
+}: {
+  label: string
+  value: number
+  min: number
+  max: number
+  step: number
+  onCommit: (v: number) => void
+}) {
+  const [local, setLocal] = useState(String(value))
+  const [synced, setSynced] = useState(value)
+  if (synced !== value) {
+    setSynced(value)
+    setLocal(String(value))
+  }
+  const commit = () => {
+    const parsed = Number(local)
+    if (!Number.isFinite(parsed)) {
+      setLocal(String(value))
+      return
+    }
+    const next = Math.min(max, Math.max(min, parsed))
+    setLocal(String(next))
+    if (next !== value) onCommit(next)
+  }
+  return (
+    <label className="flex flex-col gap-1.5">
+      <span className={fieldLabel}>{label}</span>
+      <input
+        type="number"
+        className={textInput}
+        value={local}
+        min={min}
+        max={max}
+        step={step}
+        onChange={(e) => setLocal(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+        }}
+      />
+    </label>
+  )
+}
 
 function TextField({
   label,

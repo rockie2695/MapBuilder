@@ -13,7 +13,7 @@ export function Interaction() {
       const ground = screenToGround(e.clientX, e.clientY, camera, gl.domElement)
       if (!ground) return
       const store = useEditor.getState()
-      if (store.draft || store.riverDraft) store.setCursor(ground)
+      if (store.tool !== 'select') store.setCursor(ground)
       const drag = getDragTarget()
       if (!drag) return
       if (drag.kind === 'city') {

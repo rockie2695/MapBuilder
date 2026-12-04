@@ -1,8 +1,8 @@
 import { useEffect, useMemo } from 'react'
 import { Line } from '@react-three/drei'
 import type { ThreeEvent } from '@react-three/fiber'
-import type { City, Road, RoadKind } from '../map/types'
-import { buildRoadPath, ribbonGeometry } from '../map/geometry'
+import type { Road, RoadKind, Vec2 } from '../map/types'
+import { buildRoadPath, ribbonGeometry, roadEndpoints } from '../map/geometry'
 import { useEditor } from '../store/editor'
 
 const SURFACE: Record<RoadKind, string> = {
@@ -25,27 +25,29 @@ export function RoadLayer() {
 
   const byId = useMemo(() => new Map(cities.map((c) => [c.id, c])), [cities])
 
+  const startPoint: Vec2 | undefined = roadStart
+    ? roadStart.kind === 'city'
+      ? byId.get(roadStart.id)
+      : roadStart.point
+    : undefined
+
   return (
     <group>
       {roads.map((road) => {
-        const a = byId.get(road.a)
-        const b = byId.get(road.b)
-        if (!a || !b) return null
+        const ends = roadEndpoints(road, cities)
+        if (!ends) return null
         return (
           <RoadView
             key={road.id}
             road={road}
-            a={a}
-            b={b}
+            a={ends.a}
+            b={ends.b}
             selected={selection?.type === 'road' && selection.id === road.id}
           />
         )
       })}
-      {roadStart && byId.get(roadStart) && (
-        <mesh
-          rotation-x={-Math.PI / 2}
-          position={[byId.get(roadStart)!.x, 3.8, byId.get(roadStart)!.z]}
-        >
+      {startPoint && (
+        <mesh rotation-x={-Math.PI / 2} position={[startPoint.x, 3.8, startPoint.z]}>
           <ringGeometry args={[52, 62, 48]} />
           <meshBasicMaterial color="#4fd1c5" transparent opacity={0.85} side={2} />
         </mesh>
@@ -61,8 +63,8 @@ function RoadView({
   selected,
 }: {
   road: Road
-  a: City
-  b: City
+  a: Vec2
+  b: Vec2
   selected: boolean
 }) {
   const path = useMemo(
