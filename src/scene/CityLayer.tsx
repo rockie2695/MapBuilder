@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import type { ThreeEvent } from '@react-three/fiber'
@@ -9,6 +9,12 @@ import { useEditor } from '../store/editor'
 import { beginDragTarget } from './dragState'
 
 const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1)
+
+/** Camera distance past which settlements drop to the silhouette-only model. */
+const DETAIL_DIST = 2400
+
+/** Scratch vector for the per-frame camera distance test. */
+const tmpVec = new THREE.Vector3()
 
 /** Triangular-prism gable roof, unit-sized in X/Y/Z. */
 const GABLE_GEO = (() => {
@@ -53,6 +59,54 @@ const ARCH_WALL_GEO = (() => {
   geo.computeVertexNormals()
   return geo
 })()
+
+/**
+ * Square wall ring for a commandery seat (county): 26×26 outer, 3-thick walls,
+ * 7 tall, with a gate gap on the south side. Extruded in XY then laid flat so
+ * the extrusion becomes height.
+ */
+const COUNTY_RING_GEO = (() => {
+  const o = 13
+  const i = 10
+  const g = 3.2
+  const shape = new THREE.Shape()
+  shape.moveTo(-g, -o)
+  shape.lineTo(-o, -o)
+  shape.lineTo(-o, o)
+  shape.lineTo(o, o)
+  shape.lineTo(o, -o)
+  shape.lineTo(g, -o)
+  shape.lineTo(g, -i)
+  shape.lineTo(i, -i)
+  shape.lineTo(i, i)
+  shape.lineTo(-i, i)
+  shape.lineTo(-i, -i)
+  shape.lineTo(-g, -i)
+  shape.closePath()
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 7,
+    bevelEnabled: false,
+    steps: 1,
+  })
+  geo.rotateX(-Math.PI / 2)
+  geo.computeVertexNormals()
+  return geo
+})()
+
+/** Shared materials for the instanced county layer (roof tint comes from instanceColor). */
+const COUNTY_ROOF_MAT = new THREE.MeshStandardMaterial({
+  color: '#ffffff',
+  roughness: 0.72,
+  flatShading: true,
+})
+const COUNTY_SEL_MAT = new THREE.MeshBasicMaterial({
+  color: '#ffc23d',
+  transparent: true,
+  opacity: 0.9,
+  side: THREE.DoubleSide,
+})
+const COUNTY_SEL_RING_GEO = new THREE.RingGeometry(38, 47, 48)
 
 const PLINTH_MAT = new THREE.MeshStandardMaterial({ color: '#9a8464', roughness: 0.92, flatShading: true })
 const PLINTH_LIGHT = new THREE.MeshStandardMaterial({ color: '#b5a17e', roughness: 0.9, flatShading: true })
@@ -100,16 +154,20 @@ export function CityLayer() {
 
   return (
     <group>
-      {cities.map((city) => (
-        <CityModel
-          key={city.id}
-          city={city}
-          selected={
-            (selection?.type === 'city' && selection.id === city.id) || selectedCityIds.includes(city.id)
-          }
-          preview={false}
-        />
-      ))}
+      {cities.map((city) =>
+        city.kind === 'county' ? null : (
+          <CityModel
+            key={city.id}
+            city={city}
+            selected={
+              (selection?.type === 'city' && selection.id === city.id) || selectedCityIds.includes(city.id)
+            }
+            preview={false}
+          />
+        ),
+      )}
+      {/* County seats are numerous and tiny: one instanced draw call each. */}
+      <CountyLayer />
     </group>
   )
 }
@@ -199,7 +257,10 @@ function CityModel({
   preview: boolean
 }) {
   const seed = useMemo(() => hashString(city.id), [city.id])
-  const houses = useMemo(() => buildHouses(seed, city.kind), [seed, city.kind])
+  const houses = useMemo(
+    () => (city.kind === 'county' ? [] : buildHouses(seed, city.kind)),
+    [seed, city.kind],
+  )
   const ringRef = useRef<THREE.Mesh>(null)
 
   /* Gentle pulse on the selection ring so the active city reads at a glance. */
@@ -225,6 +286,22 @@ function CityModel({
     () => reliefHeight(city.x, city.z, world),
     [city.x, city.z, world],
   )
+
+  /**
+   * Detail tier: a full settlement is ~150 meshes, so once the camera is more
+   * than DETAIL_DIST away we swap to the silhouette-only variant (plinth, wall,
+   * keep and three simple houses). Keeps dense historical maps at 40+ FPS.
+   */
+  const [detailed, setDetailed] = useState(true)
+  const detailedRef = useRef(true)
+  const showDetail = detailed || preview
+  useFrame(({ camera }) => {
+    const next = camera.position.distanceTo(tmpVec.set(city.x, groundY + 30, city.z)) < DETAIL_DIST
+    if (next !== detailedRef.current) {
+      detailedRef.current = next
+      setDetailed(next)
+    }
+  })
 
   const onPointerDown = (e: ThreeEvent<PointerEvent>) => {
     if (e.button !== 0) return
@@ -260,6 +337,26 @@ function CityModel({
     }
   }
 
+  // Commandery seats render through the instanced CountyLayer; the tool preview
+  // and the far detail tier share the same three-mesh walled model, which keeps
+  // a 139-city map to a few hundred draw calls instead of several thousand.
+  if (city.kind === 'county' || (!showDetail && city.kind !== 'pass')) {
+    return (
+      <>
+        <CountySeatModel
+          city={city}
+          groundY={groundY}
+          roofMat={roofMat}
+          selected={selected}
+          preview={preview}
+          hit={city.kind === 'county'}
+          onPointerDown={onPointerDown}
+          onClick={onClick}
+        />
+      </>
+    )
+  }
+
   return (
     <>
       <group position={[city.x, groundY, city.z]} scale={city.size * 1.3} rotation-y={THREE.MathUtils.degToRad(city.rot ?? 0)}>
@@ -269,16 +366,20 @@ function CityModel({
           <>
             <Plinth />
 
-            {houses.map((house, i) => (
-              <House key={i} spec={house} roofMat={roofMat} />
-            ))}
+            {(showDetail ? houses : houses.slice(0, 3)).map((house, i) =>
+              showDetail ? (
+                <House key={i} spec={house} roofMat={roofMat} />
+              ) : (
+                <HouseFar key={i} spec={house} roofMat={roofMat} />
+              ),
+            )}
 
             {city.kind === 'city' && <Keep roofMat={roofMat} />}
             {city.kind === 'town' && <Chapel roofMat={roofMat} />}
             {city.kind === 'port' && <Harbor roofMat={roofMat} />}
 
             {city.kind !== 'port' && <WallRing kind={city.kind} roofMat={roofMat} />}
-            <CityDetails kind={city.kind} seed={seed} />
+            {showDetail && <CityDetails kind={city.kind} seed={seed} />}
           </>
         )}
 
@@ -299,6 +400,239 @@ function CityModel({
 
       {/* The name label itself is drawn by the SceneLabels overlay. */}
     </>
+  )
+}
+
+/**
+ * A single commandery seat: square wall ring with a south gate, one hall and a
+ * gable roof — three meshes so dense historical maps stay readable and cheap.
+ */
+function CountySeatModel({
+  city,
+  groundY,
+  roofMat,
+  selected,
+  preview,
+  hit = true,
+  onPointerDown,
+  onClick,
+}: {
+  city: City
+  groundY: number
+  roofMat: THREE.Material
+  selected: boolean
+  preview: boolean
+  /** Render the invisible pick sphere; the far tier picks off the walls instead. */
+  hit?: boolean
+  onPointerDown: (e: ThreeEvent<PointerEvent>) => void
+  onClick: (e: ThreeEvent<MouseEvent>) => void
+}) {
+  const s = city.size * 1.3
+  return (
+    <>
+      <group position={[city.x, groundY, city.z]} scale={s} rotation-y={THREE.MathUtils.degToRad(city.rot ?? 0)}>
+        <mesh
+          geometry={COUNTY_RING_GEO}
+          material={WALL_STONE}
+          castShadow
+          receiveShadow
+          onPointerDown={onPointerDown}
+          onClick={onClick}
+        />
+        <mesh
+          geometry={UNIT_BOX}
+          material={PLINTH_LIGHT}
+          position={[0, 3.6, -1]}
+          scale={[14, 7.2, 13]}
+          castShadow
+          receiveShadow
+          onPointerDown={onPointerDown}
+          onClick={onClick}
+        />
+        <mesh
+          geometry={GABLE_GEO}
+          material={roofMat}
+          position={[0, 7.2, -1]}
+          scale={[16, 5, 15]}
+          castShadow
+          onPointerDown={onPointerDown}
+          onClick={onClick}
+        />
+
+        {!preview && hit && (
+          <mesh position={[0, 20, 0]} onPointerDown={onPointerDown} onClick={onClick}>
+            <sphereGeometry args={[46, 8, 8]} />
+            <meshBasicMaterial transparent opacity={0} depthWrite={false} colorWrite={false} />
+          </mesh>
+        )}
+      </group>
+
+      {!preview && selected && (
+        <mesh rotation-x={-Math.PI / 2} position={[city.x, groundY + 5.8, city.z]}>
+          <ringGeometry args={[38 * s, 47 * s, 48]} />
+          <meshBasicMaterial color="#ffc23d" transparent opacity={0.9} side={THREE.DoubleSide} />
+        </mesh>
+      )}
+    </>
+  )
+}
+
+/**
+ * Instanced county seats. All counties share three geometries (wall / hall /
+ * roof) plus an instanced selection ring, so a 100-city historical map costs
+ * four extra draw calls instead of ~400 meshes.
+ */
+function CountyLayer() {
+  const cities = useEditor((s) => s.doc.cities)
+  const world = useEditor((s) => s.doc.world)
+  const selection = useEditor((s) => s.selection)
+  const selectedCityIds = useEditor((s) => s.selectedCityIds)
+
+  const counties = useMemo(() => cities.filter((c) => c.kind === 'county'), [cities])
+  const selectedSet = useMemo(() => {
+    const set = new Set(selectedCityIds)
+    if (selection?.type === 'city') set.add(selection.id)
+    return set
+  }, [selection, selectedCityIds])
+
+  const wallRef = useRef<THREE.InstancedMesh>(null)
+  const hallRef = useRef<THREE.InstancedMesh>(null)
+  const roofRef = useRef<THREE.InstancedMesh>(null)
+  const ringRef = useRef<THREE.InstancedMesh>(null)
+
+  useFrame(({ clock }) => {
+    const ring = ringRef.current
+    if (!ring || ring.count === 0) return
+    const material = ring.material as THREE.MeshBasicMaterial
+    material.opacity = 0.6 + Math.sin(clock.elapsedTime * 4) * 0.28
+  })
+
+  useLayoutEffect(() => {
+    const wall = wallRef.current
+    const hall = hallRef.current
+    const roof = roofRef.current
+    const ring = ringRef.current
+    if (!wall || !hall || !roof || !ring) return
+
+    const count = counties.length
+    wall.count = count
+    hall.count = count
+    roof.count = count
+    ring.count = count
+
+    const dummy = new THREE.Object3D()
+    counties.forEach((city, index) => {
+      const y = reliefHeight(city.x, city.z, world)
+      const s = city.size * 1.3
+      const rot = THREE.MathUtils.degToRad(city.rot ?? 0)
+
+      dummy.position.set(city.x, y, city.z)
+      dummy.rotation.set(0, rot, 0)
+      dummy.scale.setScalar(s)
+      dummy.updateMatrix()
+      wall.setMatrixAt(index, dummy.matrix)
+
+      dummy.position.set(city.x, y + 3.6 * s, city.z - 1 * s)
+      dummy.scale.set(14 * s, 7.2 * s, 13 * s)
+      dummy.updateMatrix()
+      hall.setMatrixAt(index, dummy.matrix)
+
+      dummy.position.set(city.x, y + 7.2 * s, city.z - 1 * s)
+      dummy.scale.set(16 * s, 5 * s, 15 * s)
+      dummy.updateMatrix()
+      roof.setMatrixAt(index, dummy.matrix)
+      roof.setColorAt(index, new THREE.Color(city.color))
+
+      const selected = selectedSet.has(city.id)
+      dummy.position.set(city.x, y + 5.8, city.z)
+      dummy.rotation.set(-Math.PI / 2, 0, 0)
+      dummy.scale.setScalar(selected ? s : 0)
+      dummy.updateMatrix()
+      ring.setMatrixAt(index, dummy.matrix)
+    })
+
+    wall.instanceMatrix.needsUpdate = true
+    hall.instanceMatrix.needsUpdate = true
+    roof.instanceMatrix.needsUpdate = true
+    ring.instanceMatrix.needsUpdate = true
+    if (roof.instanceColor) roof.instanceColor.needsUpdate = true
+  }, [counties, world, selectedSet])
+
+  // Counties are numerous, so pick straight off the instanced meshes.
+  const pickCity = (instanceId: number | undefined): City | null =>
+    instanceId != null ? (counties[instanceId] ?? null) : null
+
+  const onPointerDown = (e: ThreeEvent<PointerEvent>) => {
+    if (e.button !== 0) return
+    const city = pickCity(e.instanceId)
+    if (!city) return
+    const store = useEditor.getState()
+    if (store.tool === 'select') {
+      e.stopPropagation()
+      if (e.shiftKey) {
+        store.toggleCitySelection(city.id)
+      } else {
+        store.clearCitySelection()
+        store.setSelection({ type: 'city', id: city.id })
+        beginDragTarget({ kind: 'city', id: city.id })
+      }
+    } else if (store.tool === 'road') {
+      e.stopPropagation()
+      store.roadClick(city.id)
+    }
+  }
+
+  const onClick = (e: ThreeEvent<MouseEvent>) => {
+    const city = pickCity(e.instanceId)
+    if (!city) return
+    const store = useEditor.getState()
+    if (store.tool === 'select') {
+      e.stopPropagation()
+      if (e.delta > 4 || e.shiftKey) return
+      store.clearCitySelection()
+      store.setSelection({ type: 'city', id: city.id })
+    } else if (store.tool === 'road') {
+      e.stopPropagation()
+    }
+  }
+
+  if (counties.length === 0) return null
+
+  return (
+    <group>
+      <instancedMesh
+        key={`wall-${counties.length}`}
+        ref={wallRef}
+        args={[COUNTY_RING_GEO, WALL_STONE, counties.length]}
+        castShadow
+        receiveShadow
+        onPointerDown={onPointerDown}
+        onClick={onClick}
+      />
+      <instancedMesh
+        key={`hall-${counties.length}`}
+        ref={hallRef}
+        args={[UNIT_BOX, PLINTH_LIGHT, counties.length]}
+        castShadow
+        receiveShadow
+        onPointerDown={onPointerDown}
+        onClick={onClick}
+      />
+      <instancedMesh
+        key={`roof-${counties.length}`}
+        ref={roofRef}
+        args={[GABLE_GEO, COUNTY_ROOF_MAT, counties.length]}
+        castShadow
+        onPointerDown={onPointerDown}
+        onClick={onClick}
+      />
+      <instancedMesh
+        key={`ring-${counties.length}`}
+        ref={ringRef}
+        args={[COUNTY_SEL_RING_GEO, COUNTY_SEL_MAT, counties.length]}
+        raycast={() => null}
+      />
+    </group>
   )
 }
 
@@ -370,6 +704,23 @@ function House({ spec, roofMat }: { spec: HouseSpec; roofMat: THREE.Material }) 
       )}
 
       <mesh geometry={UNIT_BOX} material={FOLIAGE_BOX_MAT} position={[-spec.w * 0.29, baseY + spec.h * 0.42, spec.d / 2 + 0.16]} scale={[1.15, 0.45, 0.45]} />
+    </group>
+  )
+}
+
+/**
+ * Three-mesh house used by the far detail tier: base, body and roof only.
+ * Windows, chimneys and awnings are invisible at that range anyway.
+ */
+function HouseFar({ spec, roofMat }: { spec: HouseSpec; roofMat: THREE.Material }) {
+  const bodyMat = spec.tone > 0.62 ? HOUSE_A : spec.tone > 0.3 ? HOUSE_B : HOUSE_C
+  const roofHeight = spec.h * 0.52
+  const baseY = 0.55
+  return (
+    <group position={[spec.x, 5.4, spec.z]} rotation-y={spec.rot}>
+      <mesh geometry={UNIT_BOX} material={WALL_DARK} position={[0, baseY * 0.5, 0]} scale={[spec.w * 1.06, baseY, spec.d * 1.06]} castShadow receiveShadow />
+      <mesh geometry={UNIT_BOX} material={bodyMat} position={[0, baseY + spec.h / 2, 0]} scale={[spec.w, spec.h, spec.d]} castShadow receiveShadow />
+      <mesh geometry={GABLE_GEO} material={roofMat} position={[0, baseY + spec.h, 0]} scale={[spec.w * 1.18, roofHeight, spec.d * 1.18]} castShadow />
     </group>
   )
 }

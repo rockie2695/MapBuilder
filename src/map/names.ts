@@ -13,6 +13,7 @@ export const NAME_POOLS: Record<Language, NamePool> = {
     city: {
       city: ['龙京', '铁崖城', '赤岩', '霜门', '白帝城', '云中', '玄铁堡', '落霞'],
       town: ['青禾', '石桥', '柳溪', '半山', '夜郎', '杏花'],
+      county: ['临江', '平丘', '安泽', '永宁', '丰乐', '长丰', '兴平', '广阳'],
       port: ['望潮', '帆港', '盐渡', '渔沙', '白港', '浪矶'],
       pass: ['断云关', '雁门', '风陵', '铁门', '石鸦', '虎牢'],
     },
@@ -31,6 +32,7 @@ export const NAME_POOLS: Record<Language, NamePool> = {
     city: {
       city: ['龍京', '鐵崖城', '赤岩', '霜門', '白帝城', '雲中', '玄鐵堡', '落霞'],
       town: ['青禾', '石橋', '柳溪', '半山', '夜郎', '杏花'],
+      county: ['臨江', '平丘', '安澤', '永寧', '豐樂', '長豐', '興平', '廣陽'],
       port: ['望潮', '帆港', '鹽渡', '漁沙', '白港', '浪磯'],
       pass: ['斷雲關', '雁門', '風陵', '鐵門', '石鴉', '虎牢'],
     },
@@ -49,6 +51,7 @@ export const NAME_POOLS: Record<Language, NamePool> = {
     city: {
       city: ['Dragonhold', 'Ironcliff', 'Emberfall', 'Frostgate', 'Pale Spire', 'Cloudharbor', 'Starrent', 'Duskwater'],
       town: ['Greenhollow', 'Stonebridge', 'Willowrun', 'Halfhill', 'Yarrow'],
+      county: ['Kingswell', 'Lowford', 'Amberley', 'Netherby', 'Harveston', 'Longmarch', 'Pinehurst', 'Eastmarch'],
       port: ['Tidewatch', 'Sailport', 'Saltcliff', "Fisher's End", 'White Harbor', 'Wavecrag'],
       pass: ['Cloudsnap Pass', 'Wildgoose Gate', 'Windrest', 'Iron Gate', "Rook's Pass", 'Tigerholt'],
     },

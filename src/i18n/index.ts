@@ -66,11 +66,13 @@ export const TOOL_KEY = {
   road: 'tools.road',
   river: 'tools.river',
   area: 'tools.area',
+  terrain: 'tools.terrain',
 } as const
 
 export const CITY_KIND_KEY = {
   city: 'cityKind.city',
   town: 'cityKind.town',
+  county: 'cityKind.county',
   port: 'cityKind.port',
   pass: 'cityKind.pass',
 } as const

@@ -9,6 +9,7 @@ const STATUS_KEY = {
   road: 'status.road',
   river: 'status.river',
   area: 'status.area',
+  terrain: 'status.terrain',
 } as const
 
 export function StatusBar() {

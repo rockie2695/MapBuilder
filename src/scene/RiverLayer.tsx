@@ -28,29 +28,30 @@ function RiverView({ river, selected }: { river: River; selected: boolean }) {
   const pointsKey = JSON.stringify(river.points)
   const world = useEditor((s) => s.doc.world)
 
+  const height = useMemo(() => worldHeight(world), [world])
+
   const path = useMemo(
-    () => {
-      const height = worldHeight(world)
-      return buildPath(river.points, river.smooth).map((p) => p.setY(height(p.x, p.z)))
-    },
+    () => buildPath(river.points, river.smooth).map((p) => p.setY(height(p.x, p.z))),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [pointsKey, river.smooth, world],
+    [pointsKey, river.smooth, height],
   )
 
+  // `height` drapes every ribbon vertex onto the terrain so rivers stay on the
+  // surface when the relief slider is raised.
   const bank = useMemo(
-    () => ribbonGeometry(path, river.width + 12, 0.9),
+    () => ribbonGeometry(path, river.width + 12, 0.9, height),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [path, river.width],
+    [path, river.width, height],
   )
   const water = useMemo(
-    () => ribbonGeometry(path, river.width, 1.2),
+    () => ribbonGeometry(path, river.width, 1.2, height),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [path, river.width],
+    [path, river.width, height],
   )
   const hit = useMemo(
-    () => ribbonGeometry(path, Math.max(river.width + 30, 56), 1.5),
+    () => ribbonGeometry(path, Math.max(river.width + 30, 56), 1.5, height),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [path, river.width],
+    [path, river.width, height],
   )
 
   useEffect(() => () => bank.dispose(), [bank])
@@ -114,7 +115,7 @@ function RiverView({ river, selected }: { river: River; selected: boolean }) {
 
       {selected && (
         <Line
-          points={path.map((p) => [p.x, 2.6, p.z] as [number, number, number])}
+          points={path.map((p) => [p.x, p.y + 2.6, p.z] as [number, number, number])}
           color="#58c4e3"
           lineWidth={2}
           transparent

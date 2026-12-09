@@ -8,6 +8,10 @@ import {
   GRID_MIN,
   LIGHTING_KINDS,
   MOUNTAIN_VARIANTS,
+  PEAK_HEIGHT_MAX,
+  PEAK_HEIGHT_MIN,
+  PEAK_RADIUS_MAX,
+  PEAK_RADIUS_MIN,
   RELIEF_MAX,
   RELIEF_STEP,
   ROAD_KINDS,
@@ -19,6 +23,7 @@ import {
   type AreaKind,
   type City,
   type CityKind,
+  type HeightPoint,
   type Lighting,
   type MountainVariant,
   type Road,
@@ -68,6 +73,7 @@ const DOT: Record<string, string> = {
   grass: 'bg-[#8fa05a]',
   farm: 'bg-[#c9a24a]',
   territory: 'bg-[#a4473f]',
+  peak: 'bg-[#8a6a42]',
 }
 
 export function Inspector() {
@@ -81,6 +87,9 @@ export function Inspector() {
   const road = selection?.type === 'road' ? doc.roads.find((r) => r.id === selection.id) : undefined
   const river = selection?.type === 'river' ? doc.rivers.find((r) => r.id === selection.id) : undefined
   const area = selection?.type === 'area' ? doc.areas.find((a) => a.id === selection.id) : undefined
+  const peak = selection?.type === 'peak'
+    ? (doc.world.peaks ?? []).find((p) => p.id === selection.id)
+    : undefined
 
   const lighting = useEditor((s) => s.lighting)
   const setLighting = useEditor((s) => s.setLighting)
@@ -171,8 +180,26 @@ export function Inspector() {
         kind: a.kind,
       })
     })
+    ;(doc.world.peaks ?? []).forEach((p, i) => {
+      rows.push({
+        key: `p${p.id}`,
+        type: 'peak',
+        id: p.id,
+        name: p.name || `${t('inspector.peak.heading')} ${i + 1}`,
+        x: p.x,
+        z: p.z,
+        kind: 'peak',
+      })
+    })
     return rows
   }, [doc, t])
+
+  const [objectFilter, setObjectFilter] = useState('')
+  const visibleRows = useMemo(() => {
+    const query = objectFilter.trim().toLowerCase()
+    if (!query) return objectRows
+    return objectRows.filter((row) => row.name.toLowerCase().includes(query))
+  }, [objectRows, objectFilter])
 
   return (
     <aside
@@ -235,12 +262,17 @@ export function Inspector() {
               />
             </div>
             <button
-              className={panelButton}
+              className={`${panelButton} disabled:cursor-not-allowed disabled:opacity-40`}
+              disabled={!(doc.world.relief ?? 0)}
+              title={!(doc.world.relief ?? 0) ? t('fields.seedNeedsRelief') : undefined}
               onClick={() => useEditor.getState().setWorld({ seed: Math.floor(Math.random() * 999999) + 1 })}
             >
               {t('fields.newTerrain')}
             </button>
           </div>
+          {!(doc.world.relief ?? 0) && (
+            <p className="text-[11px] leading-snug text-gold-bright/80">{t('fields.seedNeedsRelief')}</p>
+          )}
 
           {/* Reference image underlay */}
           <input
@@ -379,23 +411,45 @@ export function Inspector() {
           )}
 
           <h3 className={sectionTitle}>{t('inspector.layers.title')}</h3>
-          <div className="inspector-scroll flex max-h-[176px] flex-col gap-1 overflow-y-auto pr-0.5">
-            {objectRows.slice(0, 24).map((row) => (
-              <button
+          <input
+            type="text"
+            value={objectFilter}
+            placeholder={t('inspector.layers.search')}
+            aria-label={t('inspector.layers.search')}
+            onChange={(e) => setObjectFilter(e.target.value)}
+            className="w-full rounded-[10px] border border-line bg-black/25 px-2.5 py-1.5 text-[12.5px] text-text-warm outline-none placeholder:text-muted focus:border-gold/50"
+          />
+          <div className="inspector-scroll flex max-h-[240px] shrink-0 flex-col gap-1 overflow-y-auto pr-0.5">
+            {visibleRows.map((row) => (
+              <div
                 key={row.key}
-                className="flex shrink-0 items-center gap-2 rounded-lg border border-transparent bg-black/15 px-2 py-1.5 text-left text-[12.5px] text-text-warm transition-colors hover:border-line hover:bg-black/30"
-                onClick={() => {
-                  setSelection({ type: row.type, id: row.id })
-                  focusOn(row.x, row.z)
-                }}
+                className="group flex shrink-0 items-center gap-1 rounded-lg border border-transparent bg-black/15 pr-1 transition-colors hover:border-line hover:bg-black/30"
               >
-                <Circle kind={row.kind} />
-                <span className="truncate">{row.name}</span>
-              </button>
+                <button
+                  className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left text-[12.5px] text-text-warm"
+                  onClick={() => {
+                    setSelection({ type: row.type, id: row.id })
+                    focusOn(row.x, row.z)
+                  }}
+                >
+                  <Circle kind={row.kind} />
+                  <span className="truncate">{row.name}</span>
+                </button>
+                <button
+                  className="shrink-0 rounded-md px-1.5 py-1 text-[11px] text-muted opacity-0 transition-opacity hover:bg-danger/15 hover:text-danger focus:opacity-100 group-hover:opacity-100"
+                  title={t('inspector.layers.remove')}
+                  aria-label={`${t('inspector.layers.remove')} ${row.name}`}
+                  onClick={() => {
+                    setSelection({ type: row.type, id: row.id })
+                    useEditor.getState().deleteSelection()
+                  }}
+                >
+                  ✕
+                </button>
+              </div>
             ))}
-            {objectRows.length === 0 && <div className={metaLine}>{t('inspector.layers.empty')}</div>}
-            {objectRows.length > 24 && (
-              <div className={metaLine}>+{objectRows.length - 24}</div>
+            {visibleRows.length === 0 && (
+              <div className={metaLine}>{objectFilter ? t('inspector.layers.empty') : t('inspector.layers.empty')}</div>
             )}
           </div>
           <div className="grid grid-cols-4 gap-2">
@@ -404,10 +458,23 @@ export function Inspector() {
             <Stat value={doc.rivers.length} label={t('inspector.stats.rivers')} />
             <Stat value={doc.areas.length} label={t('inspector.stats.areas')} />
           </div>
-          <div className="grid grid-cols-3 gap-2">
-            <Stat value={Math.round(totals.regionArea).toLocaleString('en-US')} label={t('inspector.stats.regionArea')} />
-            <Stat value={Math.round(totals.roadLength).toLocaleString('en-US')} label={t('inspector.stats.roadLength')} />
-            <Stat value={Math.round(totals.riverLength).toLocaleString('en-US')} label={t('inspector.stats.riverLength')} />
+          <div className="grid grid-cols-4 gap-2">
+            <Stat value={(doc.world.peaks ?? []).length} label={t('inspector.stats.peaks')} />
+            <Stat
+              value={compactNumber(totals.regionArea)}
+              title={`${Math.round(totals.regionArea).toLocaleString('en-US')}`}
+              label={t('inspector.stats.regionArea')}
+            />
+            <Stat
+              value={compactNumber(totals.roadLength)}
+              title={`${Math.round(totals.roadLength).toLocaleString('en-US')}`}
+              label={t('inspector.stats.roadLength')}
+            />
+            <Stat
+              value={compactNumber(totals.riverLength)}
+              title={`${Math.round(totals.riverLength).toLocaleString('en-US')}`}
+              label={t('inspector.stats.riverLength')}
+            />
           </div>
           <h3 className={sectionTitle}>{t('inspector.tipsTitle')}</h3>
           <ul className="m-0 flex flex-col gap-1.5 pl-4 text-xs leading-relaxed text-muted">
@@ -427,6 +494,7 @@ export function Inspector() {
             <li>{t('inspector.tips.area')}</li>
             <li>{t('inspector.tips.farm')}</li>
             <li>{t('inspector.tips.territory')}</li>
+            <li>{t('inspector.tips.terrain')}</li>
             <li>
               {t('inspector.tips.via')}
             </li>
@@ -442,17 +510,28 @@ export function Inspector() {
       {road && <RoadPanel road={road} />}
       {river && <RiverPanel river={river} />}
       {area && <AreaPanel area={area} />}
+      {peak && <PeakPanel peak={peak} />}
     </aside>
   )
 }
 
-function Stat({ value, label }: { value: number | string; label: string }) {
+function Stat({ value, label, title }: { value: number | string; label: string; title?: string }) {
   return (
-    <div className="flex flex-col items-center gap-0.5 rounded-[10px] border border-line bg-black/[0.22] px-1 py-2.5">
-      <b className="text-lg text-gold-bright tabular-nums">{value}</b>
-      <span className="text-[11px] text-muted">{label}</span>
+    <div
+      title={title}
+      className="flex min-w-0 flex-col items-center gap-0.5 rounded-[10px] border border-line bg-black/[0.22] px-1 py-2.5"
+    >
+      <b className="max-w-full truncate text-[15px] leading-tight text-gold-bright tabular-nums">{value}</b>
+      <span className="text-center text-[11px] leading-tight text-muted">{label}</span>
     </div>
   )
+}
+
+/** Compact world-unit totals so they fit the 4-column stat grid (28.6M / 2.3M / 23k). */
+function compactNumber(v: number): string {
+  if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`
+  if (v >= 1e4) return `${Math.round(v / 1e3)}k`
+  return `${Math.round(v)}`
 }
 
 function Circle({ kind }: { kind: string }) {
@@ -723,6 +802,51 @@ function AreaPanel({ area }: { area: Area }) {
       <p className={hintBox}>{t('inspector.area.hint')}</p>
       <button className={dangerButton} onClick={remove}>
         {t('inspector.area.remove')}
+      </button>
+    </>
+  )
+}
+
+function PeakPanel({ peak }: { peak: HeightPoint }) {
+  const { t } = useTranslation()
+  const patch = useEditor((s) => s.patchPeak)
+  const patchLive = useEditor((s) => s.patchPeakLive)
+  const remove = () => useEditor.getState().deleteSelection()
+
+  return (
+    <>
+      <h2 className={panelTitle}>
+        <Circle kind="peak" /> {t('inspector.peak.heading')}
+      </h2>
+      <TextField
+        label={t('fields.name')}
+        value={peak.name ?? ''}
+        onCommit={(name) => patch(peak.id, { name })}
+      />
+      <RangeField
+        label={t('fields.peakHeight')}
+        value={peak.height}
+        min={PEAK_HEIGHT_MIN}
+        max={PEAK_HEIGHT_MAX}
+        step={10}
+        format={(v) => (v > 0 ? `+${Math.round(v)}` : `${Math.round(v)}`)}
+        onChange={(height) => patchLive(peak.id, { height })}
+      />
+      <RangeField
+        label={t('fields.peakRadius')}
+        value={peak.radius}
+        min={PEAK_RADIUS_MIN}
+        max={PEAK_RADIUS_MAX}
+        step={50}
+        format={(v) => `${Math.round(v)}`}
+        onChange={(radius) => patchLive(peak.id, { radius })}
+      />
+      <div className={metaLine}>
+        X {Math.round(peak.x)} · Z {Math.round(peak.z)}
+      </div>
+      <p className={hintBox}>{t('inspector.peak.hint')}</p>
+      <button className={dangerButton} onClick={remove}>
+        {t('inspector.peak.remove')}
       </button>
     </>
   )

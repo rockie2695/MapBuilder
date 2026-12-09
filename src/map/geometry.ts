@@ -136,8 +136,20 @@ export function areaHoleOutlines(area: Area): Vec2[][] {
   return area.rounded ? area.holes.map((hole) => roundedPolygon(hole)) : area.holes
 }
 
-/** Thin, flat ribbon following a polyline. Used for road surfaces. */
-export function ribbonGeometry(points: THREE.Vector3[], width: number, y: number): THREE.BufferGeometry {
+/**
+ * Thin, flat ribbon following a polyline. Used for road surfaces.
+ *
+ * `lift` raises the ribbon above the terrain. When a `height` sampler is given,
+ * every vertex (including both lateral edges) is draped onto the terrain, so
+ * ribbons hug hills instead of tunneling through them; without one the path's
+ * own Y is reused.
+ */
+export function ribbonGeometry(
+  points: THREE.Vector3[],
+  width: number,
+  lift: number,
+  height?: (x: number, z: number) => number,
+): THREE.BufferGeometry {
   const positions: number[] = []
   const uvs: number[] = []
   const indices: number[] = []
@@ -157,8 +169,15 @@ export function ribbonGeometry(points: THREE.Vector3[], width: number, y: number
 
     if (i > 0) travelled += p.distanceTo(points[i - 1])
 
-    positions.push(p.x + nx * half, y, p.z + nz * half)
-    positions.push(p.x - nx * half, y, p.z - nz * half)
+    const lx = p.x + nx * half
+    const lz = p.z + nz * half
+    const rx = p.x - nx * half
+    const rz = p.z - nz * half
+    const yL = (height ? height(lx, lz) : p.y) + lift
+    const yR = (height ? height(rx, rz) : p.y) + lift
+
+    positions.push(lx, yL, lz)
+    positions.push(rx, yR, rz)
     uvs.push(0, travelled / width, 1, travelled / width)
 
     if (i < n - 1) {
@@ -173,6 +192,88 @@ export function ribbonGeometry(points: THREE.Vector3[], width: number, y: number
   geo.setIndex(indices)
   geo.computeVertexNormals()
   return geo
+}
+
+/** Split every polyline segment longer than `maxEdge` into equal parts. */
+export function subdividePolyline(points: Vec2[], maxEdge = 160): Vec2[] {
+  if (points.length < 2) return points
+  const out: Vec2[] = [points[0]]
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1]
+    const b = points[i]
+    const len = Math.hypot(b.x - a.x, b.z - a.z)
+    const steps = Math.max(1, Math.ceil(len / maxEdge))
+    for (let s = 1; s <= steps; s++) {
+      out.push({ x: a.x + ((b.x - a.x) * s) / steps, z: a.z + ((b.z - a.z) * s) / steps })
+    }
+  }
+  return out
+}
+
+/**
+ * Drape a flat polygon geometry onto the terrain: triangles are subdivided
+ * (longest-edge midpoint splits) until every edge is at most `maxEdge`, then
+ * each vertex is lifted to `height(x, z) + lift`. Without the subdivision the
+ * sparse earcut triangles interpolate straight across valleys and disappear.
+ */
+export function drapeGeometry(
+  geo: THREE.BufferGeometry,
+  height: (x: number, z: number) => number,
+  lift: number,
+  maxEdge = 160,
+): THREE.BufferGeometry {
+  const flat = geo.index ? geo.toNonIndexed() : geo
+  const src = flat.attributes.position.array as ArrayLike<number>
+  let tri: number[] = Array.from(src)
+
+  const edgeLen = (ax: number, az: number, bx: number, bz: number) =>
+    Math.hypot(bx - ax, bz - az)
+
+  // Longest-edge midpoint subdivision; each split halves the longest edge of
+  // one triangle, so the loop terminates quickly. Guard keeps it bounded.
+  for (let guard = 0; guard < 14; guard++) {
+    const next: number[] = []
+    let changed = false
+    for (let i = 0; i < tri.length; i += 9) {
+      const ax = tri[i], ay = tri[i + 1], az = tri[i + 2]
+      const bx = tri[i + 3], by = tri[i + 4], bz = tri[i + 5]
+      const cx = tri[i + 6], cy = tri[i + 7], cz = tri[i + 8]
+      const eAB = edgeLen(ax, az, bx, bz)
+      const eBC = edgeLen(bx, bz, cx, cz)
+      const eCA = edgeLen(cx, cz, ax, az)
+      const longest = Math.max(eAB, eBC, eCA)
+      if (longest <= maxEdge) {
+        next.push(ax, ay, az, bx, by, bz, cx, cy, cz)
+        continue
+      }
+      changed = true
+      if (longest === eAB) {
+        const mx = (ax + bx) / 2, my = (ay + by) / 2, mz = (az + bz) / 2
+        next.push(ax, ay, az, mx, my, mz, cx, cy, cz)
+        next.push(mx, my, mz, bx, by, bz, cx, cy, cz)
+      } else if (longest === eBC) {
+        const mx = (bx + cx) / 2, my = (by + cy) / 2, mz = (bz + cz) / 2
+        next.push(bx, by, bz, mx, my, mz, ax, ay, az)
+        next.push(mx, my, mz, cx, cy, cz, ax, ay, az)
+      } else {
+        const mx = (cx + ax) / 2, my = (cy + ay) / 2, mz = (cz + az) / 2
+        next.push(cx, cy, cz, mx, my, mz, bx, by, bz)
+        next.push(mx, my, mz, ax, ay, az, bx, by, bz)
+      }
+    }
+    tri = next
+    if (!changed) break
+  }
+
+  for (let i = 0; i < tri.length; i += 3) {
+    tri[i + 1] = height(tri[i], tri[i + 2]) + lift
+  }
+
+  const out = new THREE.BufferGeometry()
+  out.setAttribute('position', new THREE.Float32BufferAttribute(tri, 3))
+  out.computeVertexNormals()
+  if (flat !== geo) flat.dispose()
+  return out
 }
 
 function distanceToSegment(p: Vec2, a: Vec2, b: Vec2): number {

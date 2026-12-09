@@ -10,11 +10,13 @@ import { AreaLayer } from './AreaLayer'
 import { Handles } from './Handles'
 import { AreaDraft } from './AreaDraft'
 import { RiverDraft } from './RiverDraft'
+import { PeakLayer } from './PeakLayer'
 import { LightingRig } from './LightingRig'
 import { CameraRig } from './CameraRig'
 import { Interaction } from './Interaction'
 import { SceneLabels } from './SceneLabels'
 import { rendererRef } from './rendererRef'
+import { PROBE } from './probe'
 
 export function Scene() {
   return (
@@ -39,10 +41,11 @@ export function Scene() {
       <Ground />
       <Underlay />
 
-      <AreaLayer />
-      <RiverLayer />
-      <RoadLayer />
-      <CityLayer />
+      {!PROBE.has('noareas') && <AreaLayer />}
+      {!PROBE.has('norivers') && <RiverLayer />}
+      {!PROBE.has('noroads') && <RoadLayer />}
+      {!PROBE.has('nocities') && <CityLayer />}
+      {!PROBE.has('nopeaks') && <PeakLayer />}
       <Handles />
       <AreaDraft />
       <RiverDraft />

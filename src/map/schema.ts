@@ -13,7 +13,7 @@ const citySchema = z.object({
   name: z.string(),
   x: z.number().finite(),
   z: z.number().finite(),
-  kind: z.enum(['city', 'town', 'port', 'pass']),
+  kind: z.enum(['city', 'town', 'county', 'port', 'pass']),
   size: z.number().min(0.2).max(4),
   color: z.string(),
   rot: z.number().finite().min(0).max(360).default(0),
@@ -73,6 +73,15 @@ const underlaySchema = z.object({
   opacity: z.number().min(0.05).max(1).default(0.6),
 })
 
+const peakSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().optional(),
+  x: z.number().finite(),
+  z: z.number().finite(),
+  height: z.number().finite(),
+  radius: z.number().positive(),
+})
+
 export const mapDocSchema = z.object({
   version: z.literal(1),
   meta: z.object({
@@ -86,6 +95,7 @@ export const mapDocSchema = z.object({
     relief: z.number().min(0).max(1200).default(0),
     seed: z.number().finite().default(1),
     image: underlaySchema.optional(),
+    peaks: z.array(peakSchema).default([]),
   }),
   cities: z.array(citySchema),
   roads: z.array(roadSchema),

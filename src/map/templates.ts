@@ -2,6 +2,7 @@ import i18n from '../i18n'
 import type { MapDoc, Vec2 } from './types'
 import { CITY_DEFAULT_COLOR, WORLD_DEFAULT_GRID, WORLD_DEFAULT_SIZE } from './types'
 import { createEmptyDoc } from './demo'
+import { threeKingdoms } from './threeKingdoms'
 
 function now(): string {
   return new Date().toISOString()
@@ -11,7 +12,7 @@ function poly(points: [number, number][]): Vec2[] {
   return points.map(([x, z]) => ({ x, z }))
 }
 
-export type TemplateId = 'blank' | 'continent' | 'archipelago' | 'desert' | 'highland'
+export type TemplateId = 'blank' | 'continent' | 'archipelago' | 'desert' | 'highland' | 'threeKingdoms'
 
 export interface MapTemplate {
   id: TemplateId
@@ -274,9 +275,17 @@ const BUILDERS: Record<TemplateId, () => MapDoc> = {
   archipelago,
   desert,
   highland,
+  threeKingdoms,
 }
 
-export const TEMPLATE_IDS: TemplateId[] = ['blank', 'continent', 'archipelago', 'desert', 'highland']
+export const TEMPLATE_IDS: TemplateId[] = [
+  'blank',
+  'continent',
+  'archipelago',
+  'desert',
+  'highland',
+  'threeKingdoms',
+]
 
 export function buildTemplate(id: TemplateId): MapDoc {
   const doc = BUILDERS[id]()

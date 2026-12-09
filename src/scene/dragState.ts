@@ -5,6 +5,7 @@ export type DragTarget =
   | { kind: 'via'; roadId: string; index: number }
   | { kind: 'riverPoint'; riverId: string; index: number }
   | { kind: 'vertex'; areaId: string; index: number }
+  | { kind: 'peak'; id: string }
 
 let target: DragTarget | null = null
 

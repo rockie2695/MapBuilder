@@ -2,11 +2,28 @@ import { useEffect, useMemo } from 'react'
 import { Line } from '@react-three/drei'
 import type { ThreeEvent } from '@react-three/fiber'
 import type { Area, AreaKind } from '../map/types'
-import { areaHoleOutlines, areaOutline, polygonCentroid, shapeGeometryFromPolygon } from '../map/geometry'
+import {
+  areaHoleOutlines,
+  areaOutline,
+  drapeGeometry,
+  polygonCentroid,
+  shapeGeometryFromPolygon,
+  subdividePolyline,
+} from '../map/geometry'
 import { worldHeight } from '../map/terrain'
 import { useEditor } from '../store/editor'
 import { Forest, Grass, Mountain } from './Vegetation'
 import { Farm } from './Farm'
+import { PROBE } from './probe'
+
+/** Fill lift above the terrain; clears the mesh/analytic interpolation gap. */
+const FILL_LIFT = 1.8
+const BORDER_LIFT = 2.4
+
+/** Drape target edge length, derived from the grid so dense maps stay smooth. */
+function drapeEdge(grid: number): number {
+  return Math.min(160, Math.max(60, grid))
+}
 
 const BORDER: Record<AreaKind, string> = {
   forest: '#2b4730',
@@ -16,6 +33,21 @@ const BORDER: Record<AreaKind, string> = {
   grass: '#5d6b35',
   farm: '#7a6533',
   territory: '#a4473f',
+}
+
+/**
+ * Fixed draw order for the translucent fills: terrain first, water above it,
+ * political territories last. Without this the browser's depth sort makes
+ * overlapping regions flicker frame to frame.
+ */
+const FILL_ORDER: Record<AreaKind, number> = {
+  forest: 10,
+  mountain: 10,
+  grass: 10,
+  farm: 10,
+  desert: 10,
+  water: 20,
+  territory: 30,
 }
 
 export function AreaLayer() {
@@ -42,13 +74,9 @@ function AreaView({ area, selected }: { area: Area; selected: boolean }) {
 
   const geometry = useMemo(
     () => {
-      const geo = shapeGeometryFromPolygon(areaOutline(area), areaHoleOutlines(area))
-      const height = worldHeight(world)
-      const pos = geo.attributes.position
-      for (let i = 0; i < pos.count; i++) {
-        pos.setY(i, pos.getY(i) + height(pos.getX(i), pos.getZ(i)))
-      }
-      geo.computeVertexNormals()
+      const flat = shapeGeometryFromPolygon(areaOutline(area), areaHoleOutlines(area))
+      const geo = drapeGeometry(flat, worldHeight(world), FILL_LIFT, drapeEdge(world.grid))
+      flat.dispose()
       return geo
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -57,12 +85,12 @@ function AreaView({ area, selected }: { area: Area; selected: boolean }) {
   useEffect(() => () => geometry.dispose(), [geometry])
 
   const border = useMemo<[number, number, number][]>(() => {
-    const outline = areaOutline(area)
+    const outline = subdividePolyline(areaOutline(area), drapeEdge(world.grid))
     const height = worldHeight(world)
-    const pts: [number, number, number][] = outline.map((p) => [p.x, height(p.x, p.z) + 0.9, p.z])
+    const pts: [number, number, number][] = outline.map((p) => [p.x, height(p.x, p.z) + BORDER_LIFT, p.z])
     if (outline.length) {
       const first = outline[0]
-      pts.push([first.x, height(first.x, first.z) + 0.9, first.z])
+      pts.push([first.x, height(first.x, first.z) + BORDER_LIFT, first.z])
     }
     return pts
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -74,9 +102,9 @@ function AreaView({ area, selected }: { area: Area; selected: boolean }) {
     if (outline.length < 3) return []
     const center = polygonCentroid(outline)
     const height = worldHeight(world)
-    const pts = outline.map<[number, number, number]>((p) => [
+    const pts = subdividePolyline(outline, drapeEdge(world.grid)).map<[number, number, number]>((p) => [
       center.x + (p.x - center.x) * 0.968,
-      height(center.x + (p.x - center.x) * 0.968, center.z + (p.z - center.z) * 0.968) + 1.05,
+      height(center.x + (p.x - center.x) * 0.968, center.z + (p.z - center.z) * 0.968) + BORDER_LIFT + 0.2,
       center.z + (p.z - center.z) * 0.968,
     ])
     pts.push(pts[0])
@@ -108,7 +136,7 @@ function AreaView({ area, selected }: { area: Area; selected: boolean }) {
   return (
     <>
       <group>
-        <mesh geometry={geometry} position={[0, 0.5, 0]} renderOrder={1} onPointerDown={onPointerDown} onClick={onClick}>
+        <mesh geometry={geometry} renderOrder={FILL_ORDER[area.kind]} onPointerDown={onPointerDown} onClick={onClick}>
           <meshStandardMaterial
             color={area.color}
             roughness={area.kind === 'water' ? 0.25 : 0.95}
@@ -128,7 +156,7 @@ function AreaView({ area, selected }: { area: Area; selected: boolean }) {
         lineWidth={selected ? 2.6 : area.kind === 'territory' ? 2.4 : 1.6}
         transparent
         opacity={selected ? 1 : area.kind === 'territory' ? 0.95 : 0.75}
-        renderOrder={2}
+        renderOrder={FILL_ORDER[area.kind] + 1}
       />
 
       {innerBorder.length > 0 && (
@@ -141,14 +169,18 @@ function AreaView({ area, selected }: { area: Area; selected: boolean }) {
           gapSize={20}
           transparent
           opacity={0.75}
-          renderOrder={2}
+          renderOrder={FILL_ORDER[area.kind] + 1}
         />
       )}
 
-      {area.kind === 'farm' && <Farm area={area} />}
-      {area.kind === 'forest' && <Forest area={area} />}
-      {area.kind === 'mountain' && <Mountain area={area} />}
-      {area.kind === 'grass' && <Grass area={area} />}
+      {!PROBE.has('noveg') && (
+        <>
+          {area.kind === 'farm' && <Farm area={area} />}
+          {area.kind === 'forest' && <Forest area={area} />}
+          {area.kind === 'mountain' && <Mountain area={area} />}
+          {area.kind === 'grass' && <Grass area={area} />}
+        </>
+      )}
       </group>
     </>
   )

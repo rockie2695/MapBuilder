@@ -70,6 +70,7 @@ export function useHotkeys(): void {
         else if (e.key === '3') store.toggleTool('road')
         else if (e.key === '5') store.toggleTool('river')
         else if (e.key === '4') store.toggleTool('area')
+        else if (e.key === '6') store.toggleTool('terrain')
       }
     }
 

@@ -37,6 +37,7 @@ const TOOLS: { id: Tool; key: string }[] = [
   { id: 'road', key: '3' },
   { id: 'river', key: '5' },
   { id: 'area', key: '4' },
+  { id: 'terrain', key: '6' },
 ]
 
 function download(filename: string, content: string, mime = 'application/json'): void {
@@ -155,6 +156,11 @@ export function Toolbar() {
   const setAreaRounded = useEditor((s) => s.setAreaRounded)
   const setAreaColor = useEditor((s) => s.setAreaColor)
   const setMountainVariant = useEditor((s) => s.setMountainVariant)
+
+  const peakHeight = useEditor((s) => s.peakHeight)
+  const peakRadius = useEditor((s) => s.peakRadius)
+  const setPeakHeight = useEditor((s) => s.setPeakHeight)
+  const setPeakRadius = useEditor((s) => s.setPeakRadius)
 
   const exportJson = () => {
     const doc = useEditor.getState().doc
@@ -361,6 +367,39 @@ export function Toolbar() {
           <CheckOption checked={areaRounded} onChange={setAreaRounded}>
             {t('fields.rounded')}
           </CheckOption>
+        </>
+      )
+    }
+    if (tool === 'terrain') {
+      return (
+        <>
+          <OptionLabel>{t('fields.peakHeight')}</OptionLabel>
+          <input
+            type="range"
+            aria-label={t('fields.peakHeight')}
+            className="w-24 accent-gold"
+            min={-300}
+            max={900}
+            step={10}
+            value={peakHeight}
+            onChange={(e) => setPeakHeight(Number(e.target.value))}
+          />
+          <span className="w-12 text-[11px] text-gold tabular-nums">
+            {peakHeight > 0 ? `+${Math.round(peakHeight)}` : Math.round(peakHeight)}
+          </span>
+          <OptionsDivider />
+          <OptionLabel>{t('fields.peakRadius')}</OptionLabel>
+          <input
+            type="range"
+            aria-label={t('fields.peakRadius')}
+            className="w-24 accent-gold"
+            min={150}
+            max={3000}
+            step={50}
+            value={peakRadius}
+            onChange={(e) => setPeakRadius(Number(e.target.value))}
+          />
+          <span className="w-10 text-[11px] text-gold tabular-nums">{Math.round(peakRadius)}</span>
         </>
       )
     }

@@ -5,6 +5,7 @@ import type {
   AreaKind,
   City,
   CityKind,
+  HeightPoint,
   Lighting,
   MapDoc,
   MountainVariant,
@@ -26,6 +27,8 @@ import {
   GRID_MIN,
   MAX_VIEW_DIST,
   MIN_VIEW_DIST,
+  PEAK_HEIGHT_DEFAULT,
+  PEAK_RADIUS_DEFAULT,
   RIVER_DEFAULT_COLOR,
   RIVER_DEFAULT_OPACITY,
   RIVER_DEFAULT_WIDTH,
@@ -86,6 +89,8 @@ interface EditorState {
   areaRounded: boolean
   areaColor: string
   mountainVariant: MountainVariant
+  peakHeight: number
+  peakRadius: number
 
   /* UI */
   inspectorOpen: boolean
@@ -137,6 +142,8 @@ interface EditorState {
   setAreaRounded: (rounded: boolean) => void
   setAreaColor: (color: string) => void
   setMountainVariant: (variant: MountainVariant) => void
+  setPeakHeight: (height: number) => void
+  setPeakRadius: (radius: number) => void
 
   /* doc */
   setDocName: (name: string) => void
@@ -170,6 +177,11 @@ interface EditorState {
   patchAreaLive: (id: string, patch: Partial<Area>) => void
   moveVertexLive: (areaId: string, index: number, p: Vec2) => void
   removeVertex: (areaId: string, index: number) => void
+
+  addPeak: (p: Vec2) => void
+  patchPeak: (id: string, patch: Partial<HeightPoint>) => void
+  patchPeakLive: (id: string, patch: Partial<HeightPoint>) => void
+  movePeakLive: (id: string, x: number, z: number) => void
 
   deleteSelection: () => void
   deleteActiveHandle: () => void
@@ -287,6 +299,8 @@ export const useEditor = create<EditorState>()((set, get) => {
     areaRounded: false,
     areaColor: AREA_DEFAULT_COLOR.forest,
     mountainVariant: 'snow',
+    peakHeight: PEAK_HEIGHT_DEFAULT,
+    peakRadius: PEAK_RADIUS_DEFAULT,
     inspectorOpen: false,
     showLabels: true,
     shadowQuality: 'high',
@@ -369,7 +383,7 @@ export const useEditor = create<EditorState>()((set, get) => {
         clipboard = structuredClone(doc.roads.find((r) => r.id === selection.id) ?? null)
       } else if (selection.type === 'river') {
         clipboard = structuredClone(doc.rivers.find((r) => r.id === selection.id) ?? null)
-      } else {
+      } else if (selection.type === 'area') {
         clipboard = structuredClone(doc.areas.find((a) => a.id === selection.id) ?? null)
       }
     },
@@ -511,8 +525,44 @@ export const useEditor = create<EditorState>()((set, get) => {
     setAreaRounded: (areaRounded) => set({ areaRounded }),
     setAreaColor: (areaColor) => set({ areaColor }),
     setMountainVariant: (mountainVariant) => set({ mountainVariant }),
+    setPeakHeight: (peakHeight) => set({ peakHeight }),
+    setPeakRadius: (peakRadius) => set({ peakRadius }),
 
     setDocName: (name) => commit((d) => { d.meta.name = name }),
+    addPeak: (p) => {
+      const id = uid('pk')
+      const st = get()
+      const index = (st.doc.world.peaks?.length ?? 0) + 1
+      commit((doc) => {
+        doc.world.peaks = [
+          ...(doc.world.peaks ?? []),
+          {
+            id,
+            name: i18n.t('defaults.peak', { n: index }),
+            x: Math.round(p.x),
+            z: Math.round(p.z),
+            height: st.peakHeight,
+            radius: st.peakRadius,
+          },
+        ]
+      })
+      set({ selection: { type: 'peak', id } })
+    },
+    patchPeak: (id, patch) => commit((doc) => {
+      const peak = doc.world.peaks?.find((p) => p.id === id)
+      if (peak) Object.assign(peak, patch)
+    }),
+    patchPeakLive: (id, patch) => live((doc) => {
+      const peak = doc.world.peaks?.find((p) => p.id === id)
+      if (peak) Object.assign(peak, patch)
+    }),
+    movePeakLive: (id, x, z) => live((doc) => {
+      const peak = doc.world.peaks?.find((p) => p.id === id)
+      if (peak) {
+        peak.x = Math.round(x)
+        peak.z = Math.round(z)
+      }
+    }),
     setWorld: (patch) => commit((d) => {
       if (patch.size !== undefined) {
         d.world.size = Math.round(clamp(patch.size, WORLD_MIN_SIZE, WORLD_MAX_SIZE))
@@ -809,6 +859,8 @@ export const useEditor = create<EditorState>()((set, get) => {
           doc.roads = doc.roads.filter((r) => r.id !== selection.id)
         } else if (selection.type === 'river') {
           doc.rivers = doc.rivers.filter((r) => r.id !== selection.id)
+        } else if (selection.type === 'peak') {
+          doc.world.peaks = (doc.world.peaks ?? []).filter((p) => p.id !== selection.id)
         } else {
           doc.areas = doc.areas.filter((a) => a.id !== selection.id)
         }

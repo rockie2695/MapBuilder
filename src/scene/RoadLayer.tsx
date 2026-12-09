@@ -1,9 +1,10 @@
 import { useEffect, useMemo } from 'react'
+import * as THREE from 'three'
 import { Line } from '@react-three/drei'
 import type { ThreeEvent } from '@react-three/fiber'
 import type { Road, RoadKind, Vec2 } from '../map/types'
 import { buildRoadPath, ribbonGeometry, roadEndpoints } from '../map/geometry'
-import { worldHeight } from '../map/terrain'
+import { reliefHeight, worldHeight } from '../map/terrain'
 import { useEditor } from '../store/editor'
 
 const SURFACE: Record<RoadKind, string> = {
@@ -16,6 +17,19 @@ const CASING: Record<RoadKind, string> = {
   land: '#4a3a26',
   sea: '#2b4a60',
   rail: '#5b564d',
+}
+
+/** Shared so 100+ roads do not each carry their own material state changes. */
+const SURFACE_MAT: Record<RoadKind, THREE.MeshStandardMaterial> = {
+  land: new THREE.MeshStandardMaterial({ color: SURFACE.land, roughness: 0.9, side: THREE.DoubleSide }),
+  sea: new THREE.MeshStandardMaterial({ color: SURFACE.sea, roughness: 0.9, side: THREE.DoubleSide }),
+  rail: new THREE.MeshStandardMaterial({ color: SURFACE.rail, roughness: 0.9, side: THREE.DoubleSide }),
+}
+
+const CASING_MAT: Record<RoadKind, THREE.MeshStandardMaterial> = {
+  land: new THREE.MeshStandardMaterial({ color: CASING.land, roughness: 0.95, side: THREE.DoubleSide }),
+  sea: new THREE.MeshStandardMaterial({ color: CASING.sea, roughness: 0.95, side: THREE.DoubleSide }),
+  rail: new THREE.MeshStandardMaterial({ color: CASING.rail, roughness: 0.95, side: THREE.DoubleSide }),
 }
 
 export function RoadLayer() {
@@ -48,7 +62,10 @@ export function RoadLayer() {
         )
       })}
       {startPoint && (
-        <mesh rotation-x={-Math.PI / 2} position={[startPoint.x, 3.8, startPoint.z]}>
+        <mesh
+          rotation-x={-Math.PI / 2}
+          position={[startPoint.x, reliefHeight(startPoint.x, startPoint.z, useEditor.getState().doc.world) + 3.8, startPoint.z]}
+        >
           <ringGeometry args={[52, 62, 48]} />
           <meshBasicMaterial color="#4fd1c5" transparent opacity={0.85} side={2} />
         </mesh>
@@ -70,21 +87,20 @@ function RoadView({
 }) {
   const world = useEditor((s) => s.doc.world)
 
-  const path = useMemo(() => {
-    const height = worldHeight(world)
-    return buildRoadPath(a, road.via, b, road.smooth).map((p) => p.setY(height(p.x, p.z)))
-  }, [a, b, road.via, road.smooth, world])
+  const height = useMemo(() => worldHeight(world), [world])
 
-  const casing = useMemo(() => ribbonGeometry(path, road.width + 11, 1.2), [path, road.width])
-  const surface = useMemo(() => ribbonGeometry(path, road.width, 1.8), [path, road.width])
-  const hit = useMemo(
-    () => ribbonGeometry(path, Math.max(road.width + 30, 52), 1.5),
-    [path, road.width],
+  const path = useMemo(
+    () => buildRoadPath(a, road.via, b, road.smooth).map((p) => p.setY(height(p.x, p.z))),
+    [a, b, road.via, road.smooth, height],
   )
+
+  // `height` drapes every ribbon vertex onto the terrain so roads hug hills
+  // instead of tunneling through them.
+  const casing = useMemo(() => ribbonGeometry(path, road.width + 11, 1.2, height), [path, road.width, height])
+  const surface = useMemo(() => ribbonGeometry(path, road.width, 1.8, height), [path, road.width, height])
 
   useEffect(() => () => casing.dispose(), [casing])
   useEffect(() => () => surface.dispose(), [surface])
-  useEffect(() => () => hit.dispose(), [hit])
 
   const onPointerDown = (e: ThreeEvent<PointerEvent>) => {
     if (e.button !== 0) return
@@ -108,29 +124,12 @@ function RoadView({
 
   return (
     <group>
-      <mesh geometry={surface} receiveShadow>
-        <meshStandardMaterial
-          color={SURFACE[road.kind]}
-          roughness={0.9}
-          side={2}
-        />
-      </mesh>
-      <mesh geometry={casing} receiveShadow>
-        <meshStandardMaterial color={CASING[road.kind]} roughness={0.95} side={2} />
-      </mesh>
-      <mesh geometry={hit} onPointerDown={onPointerDown} onClick={onClick}>
-        <meshBasicMaterial
-          transparent
-          opacity={0}
-          depthWrite={false}
-          colorWrite={false}
-          side={2}
-        />
-      </mesh>
+      <mesh geometry={surface} material={SURFACE_MAT[road.kind]} receiveShadow onPointerDown={onPointerDown} onClick={onClick} />
+      <mesh geometry={casing} material={CASING_MAT[road.kind]} receiveShadow onPointerDown={onPointerDown} onClick={onClick} />
 
       {selected && (
         <Line
-          points={path.map((p) => [p.x, 2.3, p.z] as [number, number, number])}
+          points={path.map((p) => [p.x, p.y + 2.3, p.z] as [number, number, number])}
           color="#ffb703"
           lineWidth={2}
           transparent

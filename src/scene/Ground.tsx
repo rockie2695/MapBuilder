@@ -5,34 +5,67 @@ import * as THREE from 'three'
 import { createParchmentTexture } from '../map/textures'
 import { useEditor } from '../store/editor'
 import { reliefHeight } from '../map/terrain'
+import type { MapDoc } from '../map/types'
 import { SEASON_TINT } from '../map/season'
 
+/** Frame border points sampled along each edge so the outline rides the hills. */
+function framePoints(r: number, world: Parameters<typeof reliefHeight>[2]): [number, number, number][] {
+  const corners: [number, number][] = [
+    [-r, -r], [r, -r], [r, r], [-r, r], [-r, -r],
+  ]
+  const pts: [number, number, number][] = []
+  for (let i = 1; i < corners.length; i++) {
+    const [ax, az] = corners[i - 1]
+    const [bx, bz] = corners[i]
+    const steps = Math.max(2, Math.ceil(Math.hypot(bx - ax, bz - az) / 120))
+    for (let s = i === 1 ? 0 : 1; s <= steps; s++) {
+      const x = ax + ((bx - ax) * s) / steps
+      const z = az + ((bz - az) * s) / steps
+      pts.push([x, reliefHeight(x, z, world) + 1.2, z])
+    }
+  }
+  return pts
+}
+
 /** Flat XZ grid built from simple lines, so it never interferes with picking. */
-function GroundGrid({ size, step }: { size: number; step: number }) {
+function GroundGrid({ world }: { world: MapDoc['world'] }) {
   const geometry = useMemo(() => {
+    const size = world.size
+    const step = world.grid
     const positions: number[] = []
     const colors: number[] = []
     const half = size / 2
     const section = Math.max(step * 5, step)
     const cellColor = new THREE.Color('#a08a63')
     const majorColor = new THREE.Color('#7d6746')
-    const world = useEditor.getState().doc.world
+    // Sample along each grid line so lines follow the hills instead of
+    // tunnelling straight through them.
+    const samples = Math.max(4, Math.ceil(size / Math.max(60, step)))
     for (let v = -half; v <= half; v += step) {
       const isMajor = Math.abs(v % section) < 0.001
       const color = isMajor ? majorColor : cellColor
-      const hA = reliefHeight(v, -half, world)
-      const hB = reliefHeight(v, half, world)
-      const hC = reliefHeight(-half, v, world)
-      const hD = reliefHeight(half, v, world)
-      positions.push(v, hA, -half, v, hB, half)
-      positions.push(-half, hC, v, half, hD, v)
-      for (let k = 0; k < 4; k++) colors.push(color.r, color.g, color.b)
+      let pz = -half
+      let hV = reliefHeight(v, pz, world)
+      let px = -half
+      let hH = reliefHeight(px, v, world)
+      for (let s = 1; s <= samples; s++) {
+        const t = -half + (size * s) / samples
+        const nV = reliefHeight(v, t, world)
+        const nH = reliefHeight(t, v, world)
+        positions.push(v, hV, pz, v, nV, t)
+        positions.push(px, hH, v, t, nH, v)
+        for (let k = 0; k < 8; k++) colors.push(color.r, color.g, color.b)
+        pz = t
+        hV = nV
+        px = t
+        hH = nH
+      }
     }
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
     geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
     return geo
-  }, [size, step])
+  }, [world])
 
   useEffect(() => () => geometry.dispose(), [geometry])
 
@@ -55,7 +88,9 @@ export function Ground() {
   const season = useEditor((s) => s.season)
   const terrainGeo = useMemo(() => {
     const span = Math.max(16000, world.size * 2)
-    const geo = new THREE.PlaneGeometry(span, span, 192, 192)
+    // 256 segments keeps the rendered mesh close enough to the analytic
+    // reliefHeight that draped roads/rivers (lift ≈ 2) never clip through it.
+    const geo = new THREE.PlaneGeometry(span, span, 256, 256)
     geo.rotateX(-Math.PI / 2)
     const pos = geo.attributes.position
     const colors: number[] = []
@@ -81,24 +116,11 @@ export function Ground() {
 
   useEffect(() => () => terrainGeo.dispose(), [terrainGeo])
 
-  const outer = useMemo<[number, number, number][]>(() => {
-    const lift = (x: number, z: number): [number, number, number] => [
-      x,
-      reliefHeight(x, z, world) + 0.42,
-      z,
-    ]
-    return [lift(-half, -half), lift(half, -half), lift(half, half), lift(-half, half), lift(-half, -half)]
-  }, [half, world])
-
-  const inner = useMemo<[number, number, number][]>(() => {
-    const r = Math.max(10, half - inset)
-    const lift = (x: number, z: number): [number, number, number] => [
-      x,
-      reliefHeight(x, z, world) + 0.42,
-      z,
-    ]
-    return [lift(-r, -r), lift(r, -r), lift(r, r), lift(-r, r), lift(-r, -r)]
-  }, [half, inset, world])
+  const outer = useMemo<[number, number, number][]>(() => framePoints(half, world), [half, world])
+  const inner = useMemo<[number, number, number][]>(
+    () => framePoints(Math.max(10, half - inset), world),
+    [half, inset, world],
+  )
 
   const onClick = (e: ThreeEvent<MouseEvent>) => {
     if (e.button !== 0 || e.delta > 4) return
@@ -111,6 +133,8 @@ export function Ground() {
       store.addDraftPoint({ x: e.point.x, z: e.point.z })
     } else if (store.tool === 'river') {
       store.addRiverPoint({ x: e.point.x, z: e.point.z })
+    } else if (store.tool === 'terrain') {
+      store.addPeak({ x: e.point.x, z: e.point.z })
     } else if (store.tool === 'road') {
       store.roadClickGround({ x: e.point.x, z: e.point.z })
     }
@@ -127,7 +151,7 @@ export function Ground() {
 
   return (
     <group>
-      <GroundGrid size={world.size} step={world.grid} />
+      <GroundGrid world={world} />
       <mesh geometry={terrainGeo} receiveShadow onClick={onClick} onDoubleClick={onDoubleClick}>
         <meshStandardMaterial map={texture} vertexColors roughness={0.96} metalness={0} />
       </mesh>

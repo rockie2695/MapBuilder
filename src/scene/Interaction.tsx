@@ -24,6 +24,8 @@ export function Interaction() {
         store.moveViaLive(drag.roadId, drag.index, ground)
       } else if (drag.kind === 'riverPoint') {
         store.moveRiverPointLive(drag.riverId, drag.index, ground)
+      } else if (drag.kind === 'peak') {
+        store.movePeakLive(drag.id, ground.x, ground.z)
       } else {
         store.moveVertexLive(drag.areaId, drag.index, ground)
       }

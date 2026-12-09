@@ -42,7 +42,8 @@ export function Underlay() {
 
   const geometry = useMemo(() => {
     if (!image) return null
-    const geo = new THREE.PlaneGeometry(image.w, image.h, 8, 8)
+    // 48×48 so the image plane conforms to the hills between samples.
+    const geo = new THREE.PlaneGeometry(image.w, image.h, 48, 48)
     geo.rotateX(-Math.PI / 2)
     const pos = geo.attributes.position
     for (let i = 0; i < pos.count; i++) {

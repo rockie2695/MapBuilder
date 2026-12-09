@@ -3,14 +3,18 @@ export interface Vec2 {
   z: number
 }
 
-export type CityKind = 'city' | 'town' | 'port' | 'pass'
+/**
+ * `county` is the lightweight commandery-seat marker used by dense historical
+ * maps (a walled square with a couple of houses instead of a full settlement).
+ */
+export type CityKind = 'city' | 'town' | 'county' | 'port' | 'pass'
 export type RoadKind = 'land' | 'sea' | 'rail'
 export type AreaKind = 'forest' | 'mountain' | 'water' | 'desert' | 'grass' | 'farm' | 'territory'
 export type MountainVariant = 'snow' | 'forest' | 'grass' | 'barren'
 export type Lighting = 'day' | 'dusk' | 'night'
 export type Season = 'spring' | 'summer' | 'autumn' | 'winter'
 export type ShadowQuality = 'off' | 'low' | 'high'
-export type Tool = 'select' | 'city' | 'road' | 'river' | 'area'
+export type Tool = 'select' | 'city' | 'road' | 'river' | 'area' | 'terrain'
 
 export interface City {
   id: string
@@ -76,6 +80,21 @@ export interface UnderlayImage {
   opacity: number
 }
 
+/**
+ * User-placed terrain height control point. Positive `height` raises a hill,
+ * negative carves a basin; the influence fades to zero at `radius`.
+ */
+export interface HeightPoint {
+  id: string
+  name?: string
+  x: number
+  z: number
+  /** World units; may be negative for basins. */
+  height: number
+  /** Falloff radius in world units. */
+  radius: number
+}
+
 export interface MapDoc {
   version: 1
   meta: { name: string; createdAt: string; updatedAt: string }
@@ -88,6 +107,8 @@ export interface MapDoc {
     seed?: number
     /** Optional reference image laid over the ground. */
     image?: UnderlayImage
+    /** Custom terrain control points (peaks and basins). */
+    peaks?: HeightPoint[]
   }
   cities: City[]
   roads: Road[]
@@ -95,13 +116,14 @@ export interface MapDoc {
   areas: Area[]
 }
 
-export type Selection = { type: 'city' | 'road' | 'river' | 'area'; id: string } | null
+export type Selection = { type: 'city' | 'road' | 'river' | 'area' | 'peak'; id: string } | null
 
-export const CITY_KINDS: CityKind[] = ['city', 'town', 'port', 'pass']
+export const CITY_KINDS: CityKind[] = ['city', 'town', 'county', 'port', 'pass']
 
 export const CITY_DEFAULT_COLOR: Record<CityKind, string> = {
   city: '#8c4632',
   town: '#6b4a33',
+  county: '#7a6a50',
   port: '#3d5a66',
   pass: '#6f6250',
 }
@@ -160,6 +182,14 @@ export const GRID_MIN = 20
 export const GRID_MAX = 400
 export const RELIEF_MAX = 600
 export const RELIEF_STEP = 20
+
+/** Height-point limits (world units / falloff radius). */
+export const PEAK_HEIGHT_MAX = 900
+export const PEAK_HEIGHT_MIN = -300
+export const PEAK_RADIUS_MAX = 3000
+export const PEAK_RADIUS_MIN = 150
+export const PEAK_HEIGHT_DEFAULT = 260
+export const PEAK_RADIUS_DEFAULT = 900
 
 /** Camera distance limits, shared by the camera rig and the zoom slider. */
 export const MIN_VIEW_DIST = 300
