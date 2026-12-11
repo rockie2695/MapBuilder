@@ -28,3 +28,31 @@ export function hashString(s: string): number {
   }
   return h >>> 0
 }
+
+/** Deterministic hash on a 2D integer lattice, returned in 0..1. */
+function latticeHash2(ix: number, iz: number, seed: number): number {
+  let h = Math.imul(ix, 374761393) ^ Math.imul(iz, 668265263) ^ Math.imul(seed, 2246822519)
+  h = Math.imul(h ^ (h >>> 13), 1274126177)
+  h ^= h >>> 16
+  return (h >>> 0) / 4294967296
+}
+
+/** Smooth value noise in 0..1; used for clustering vegetation and ground patches. */
+export function valueNoise2(x: number, z: number, seed = 0): number {
+  const ix = Math.floor(x)
+  const iz = Math.floor(z)
+  const fx = x - ix
+  const fz = z - iz
+  const sx = fx * fx * (3 - 2 * fx)
+  const sz = fz * fz * (3 - 2 * fz)
+  const a = latticeHash2(ix, iz, seed)
+  const b = latticeHash2(ix + 1, iz, seed)
+  const c = latticeHash2(ix, iz + 1, seed)
+  const d = latticeHash2(ix + 1, iz + 1, seed)
+  return (a * (1 - sx) + b * sx) * (1 - sz) + (c * (1 - sx) + d * sx) * sz
+}
+
+/** Two-octave value noise, roughly 0..1. */
+export function fbm2(x: number, z: number, seed = 0): number {
+  return valueNoise2(x, z, seed) * 0.66 + valueNoise2(x * 2.07, z * 2.03, seed + 97) * 0.34
+}

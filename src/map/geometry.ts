@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { Area, City, Road, Vec2 } from './types'
-import { mulberry32 } from './util'
+import { fbm2, mulberry32 } from './util'
 
 export function pointInPolygon(p: Vec2, poly: Vec2[]): boolean {
   let inside = false
@@ -65,6 +65,98 @@ export function scatterPoints(
   for (let guard = 0; guard < limit && out.length < count; guard++) {
     const p = { x: minX + rnd() * (maxX - minX), z: minZ + rnd() * (maxZ - minZ) }
     if (pointInArea(p, polygon, holes)) out.push(p)
+  }
+  return out
+}
+
+/**
+ * Clustered scatter: uniform candidates are kept only where low-frequency noise
+ * is above a threshold, so forests read as groves with clearings instead of an
+ * even carpet. `edgeMargin` thins the rim so canopies fade out naturally.
+ */
+export function scatterClustered(
+  polygon: Vec2[],
+  holes: Vec2[][],
+  count: number,
+  seed: number,
+  edgeMargin = 0,
+): Vec2[] {
+  if (polygon.length < 3 || count <= 0) return []
+  const rnd = mulberry32(seed)
+  let minX = Infinity
+  let maxX = -Infinity
+  let minZ = Infinity
+  let maxZ = -Infinity
+  for (const p of polygon) {
+    if (p.x < minX) minX = p.x
+    if (p.x > maxX) maxX = p.x
+    if (p.z < minZ) minZ = p.z
+    if (p.z > maxZ) maxZ = p.z
+  }
+
+  const out: Vec2[] = []
+  const limit = count * 90
+  for (let guard = 0; guard < limit && out.length < count; guard++) {
+    const p = { x: minX + rnd() * (maxX - minX), z: minZ + rnd() * (maxZ - minZ) }
+    if (!pointInArea(p, polygon, holes)) continue
+    const n = fbm2(p.x / 330, p.z / 330, seed ^ 0x9e37)
+    if (n < 0.45) continue
+    if (edgeMargin > 0 && distanceToBoundary(p, polygon) < edgeMargin) continue
+    out.push(p)
+  }
+  return out
+}
+
+/** Minimum distance from a point to any polygon edge. */
+function distanceToBoundary(p: Vec2, polygon: Vec2[]): number {
+  let best = Infinity
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const d = distanceToSegment(p, polygon[j], polygon[i])
+    if (d < best) best = d
+  }
+  return best
+}
+
+/**
+ * Inward polygon offset (miter, clamped). Used for shallow-water bands along
+ * coasts and lakes. Falls back to the original ring when the offset degenerates.
+ */
+export function insetPolygon(points: Vec2[], margin: number): Vec2[] {
+  if (points.length < 3 || margin <= 0) return points
+  const n = points.length
+  let area2 = 0
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    area2 += points[j].x * points[i].z - points[i].x * points[j].z
+  }
+  const ccw = area2 > 0
+  const out: Vec2[] = []
+  const absMargin = Math.abs(margin)
+  for (let i = 0; i < n; i++) {
+    const prev = points[(i - 1 + n) % n]
+    const p = points[i]
+    const next = points[(i + 1) % n]
+    let d1x = p.x - prev.x
+    let d1z = p.z - prev.z
+    let d2x = next.x - p.x
+    let d2z = next.z - p.z
+    const l1 = Math.hypot(d1x, d1z) || 1
+    const l2 = Math.hypot(d2x, d2z) || 1
+    d1x /= l1
+    d1z /= l1
+    d2x /= l2
+    d2z /= l2
+    const n1x = ccw ? -d1z : d1z
+    const n1z = ccw ? d1x : -d1x
+    const n2x = ccw ? -d2z : d2z
+    const n2z = ccw ? d2x : -d2x
+    let bx = n1x + n2x
+    let bz = n1z + n2z
+    const bl = Math.hypot(bx, bz) || 1
+    bx /= bl
+    bz /= bl
+    const dot = Math.max(0.25, bx * n1x + bz * n1z)
+    const m = Math.sign(margin) * Math.min(absMargin / dot, absMargin * 2.6)
+    out.push({ x: p.x + bx * m, z: p.z + bz * m })
   }
   return out
 }

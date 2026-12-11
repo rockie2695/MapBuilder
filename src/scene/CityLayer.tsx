@@ -7,6 +7,7 @@ import { hashString, mulberry32 } from '../map/util'
 import { reliefHeight } from '../map/terrain'
 import { useEditor } from '../store/editor'
 import { beginDragTarget } from './dragState'
+import { CityOutskirts } from './CityOutskirts'
 
 const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1)
 
@@ -390,6 +391,8 @@ function CityModel({
           </mesh>
         )}
       </group>
+
+      {!preview && city.kind !== 'pass' && <CityOutskirts city={city} world={world} />}
 
       {!preview && selected && (
         <mesh ref={ringRef} rotation-x={-Math.PI / 2} position={[city.x, groundY + 5.8, city.z]}>

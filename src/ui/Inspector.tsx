@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useEditor } from '../store/editor'
+import { LAYER_KEYS, useEditor } from '../store/editor'
 import {
   AREA_KINDS,
   CITY_KINDS,
@@ -101,6 +101,8 @@ export function Inspector() {
   const setSeason = useEditor((s) => s.setSeason)
   const focusOn = useEditor((s) => s.focusOn)
   const setSelection = useEditor((s) => s.setSelection)
+  const layers = useEditor((s) => s.layers)
+  const toggleLayer = useEditor((s) => s.toggleLayer)
 
   const underlayInput = useRef<HTMLInputElement>(null)
   const selectedCityIds = useEditor((s) => s.selectedCityIds)
@@ -200,6 +202,20 @@ export function Inspector() {
     if (!query) return objectRows
     return objectRows.filter((row) => row.name.toLowerCase().includes(query))
   }, [objectRows, objectFilter])
+
+  const layerCounts = useMemo(
+    () => ({
+      cities: doc.cities.length,
+      roads: doc.roads.length,
+      rivers: doc.rivers.length,
+      areas: doc.areas.length,
+      vegetation: doc.areas.filter(
+        (a) => a.kind === 'forest' || a.kind === 'mountain' || a.kind === 'grass',
+      ).length,
+      peaks: (doc.world.peaks ?? []).length,
+    }),
+    [doc],
+  )
 
   return (
     <aside
@@ -476,6 +492,37 @@ export function Inspector() {
               label={t('inspector.stats.riverLength')}
             />
           </div>
+          <h3 className={sectionTitle}>{t('inspector.visibility.title')}</h3>
+          <div className="grid grid-cols-2 gap-1.5">
+            {LAYER_KEYS.map((key) => {
+              const on = layers[key]
+              return (
+                <button
+                  key={key}
+                  onClick={() => toggleLayer(key)}
+                  aria-pressed={on}
+                  className={`flex items-center justify-between gap-1.5 rounded-[9px] border px-2 py-1.5 text-[12px] transition-colors ${
+                    on
+                      ? 'border-gold/30 bg-gold/[0.09] text-text-warm hover:bg-gold/15'
+                      : 'border-line bg-black/15 text-muted hover:bg-black/25'
+                  }`}
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span
+                      className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${
+                        on ? 'bg-gold-bright shadow-[0_0_6px_rgba(255,210,120,0.55)]' : 'bg-muted/40'
+                      }`}
+                    />
+                    <span className="truncate">{t(`inspector.stats.${key}`)}</span>
+                  </span>
+                  <span className="shrink-0 text-[10.5px] tabular-nums opacity-65">
+                    {layerCounts[key]}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+          <p className="text-[11px] leading-snug text-muted">{t('inspector.visibility.hint')}</p>
           <h3 className={sectionTitle}>{t('inspector.tipsTitle')}</h3>
           <ul className="m-0 flex flex-col gap-1.5 pl-4 text-xs leading-relaxed text-muted">
             <li>

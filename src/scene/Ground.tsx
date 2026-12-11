@@ -7,6 +7,7 @@ import { useEditor } from '../store/editor'
 import { reliefHeight } from '../map/terrain'
 import type { MapDoc } from '../map/types'
 import { SEASON_TINT } from '../map/season'
+import { valueNoise2 } from '../map/util'
 
 /** Frame border points sampled along each edge so the outline rides the hills. */
 function framePoints(r: number, world: Parameters<typeof reliefHeight>[2]): [number, number, number][] {
@@ -84,7 +85,7 @@ export function Ground() {
   const half = world.size / 2
   const inset = Math.max(4, world.grid / 10)
 
-  /* Terrain-displaced parchment surface with height-tinted vertex colors. */
+  /* Terrain-displaced parchment surface with height, slope and patch tinting. */
   const season = useEditor((s) => s.season)
   const terrainGeo = useMemo(() => {
     const span = Math.max(16000, world.size * 2)
@@ -93,24 +94,48 @@ export function Ground() {
     const geo = new THREE.PlaneGeometry(span, span, 256, 256)
     geo.rotateX(-Math.PI / 2)
     const pos = geo.attributes.position
-    const colors: number[] = []
     const st = SEASON_TINT[season]
+    for (let i = 0; i < pos.count; i++) {
+      pos.setY(i, reliefHeight(pos.getX(i), pos.getZ(i), world))
+    }
+    geo.computeVertexNormals()
+    const normal = geo.attributes.normal
+
     const low = new THREE.Color(st.ground[0])
     const high = new THREE.Color(st.ground[1])
     const peak = new THREE.Color(st.ground[2])
+    // Low, flat ground leans slightly green; steep faces show bare rock.
+    const green = new THREE.Color(
+      season === 'winter' ? '#8f9078' : season === 'autumn' ? '#8b8a52' : '#7d8a55',
+    )
+    const rock = new THREE.Color(season === 'winter' ? '#9c958a' : '#83705a')
     const tint = new THREE.Color()
+    const seed = world.seed ?? 1
+    const relief = Math.max(1, world.relief ?? 0)
+    const colors = new Float32Array(pos.count * 3)
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i)
       const z = pos.getZ(i)
-      const h = reliefHeight(x, z, world)
-      pos.setY(i, h)
-      const t = Math.min(1, h / Math.max(1, world.relief ?? 0))
+      const h = pos.getY(i)
+      const t = Math.min(1, Math.max(0, h / relief))
       if (t > 0.72) tint.copy(high).lerp(peak, (t - 0.72) / 0.28)
       else tint.copy(low).lerp(high, t / 0.72)
-      colors.push(tint.r, tint.g, tint.b)
+
+      const ny = normal.getY(i)
+      const steep = Math.min(1, Math.max(0, (1 - ny - 0.14) / 0.46))
+      if (t < 0.3) tint.lerp(green, (1 - t / 0.3) * 0.22 * (1 - steep))
+      tint.lerp(rock, steep * 0.58)
+
+      // Two noise scales break up the flat wash without reading as blotches.
+      const patch =
+        (valueNoise2(x / 520, z / 520, seed) - 0.5) * 0.085 +
+        (valueNoise2(x / 140, z / 140, seed + 31) - 0.5) * 0.035
+      tint.offsetHSL(0, 0, patch)
+      colors[i * 3] = tint.r
+      colors[i * 3 + 1] = tint.g
+      colors[i * 3 + 2] = tint.b
     }
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
-    geo.computeVertexNormals()
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
     return geo
   }, [world, season])
 

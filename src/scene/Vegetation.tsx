@@ -3,7 +3,7 @@ import type { RefObject } from 'react'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { Area, Vec2 } from '../map/types'
-import { areaHoleOutlines, areaOutline, polygonArea, scatterPoints } from '../map/geometry'
+import { areaHoleOutlines, areaOutline, polygonArea, scatterClustered } from '../map/geometry'
 import { reliefHeight } from '../map/terrain'
 import { SEASON_TINT } from '../map/season'
 import { hashString, mulberry32 } from '../map/util'
@@ -12,30 +12,90 @@ import { useEditor } from '../store/editor'
 const TRUNK_GEO = new THREE.CylinderGeometry(1.5, 2.2, 10, 5)
 TRUNK_GEO.translate(0, 5, 0)
 
-const FOLIAGE_GEO = new THREE.ConeGeometry(6.6, 17, 6)
-FOLIAGE_GEO.translate(0, 18.5, 0)
+/** Conifer: two stacked cones so the crown reads as a fir, not a party hat. */
+const CONIFER_GEO = (() => {
+  const lower = new THREE.ConeGeometry(7.4, 15, 7)
+  lower.translate(0, 15.5, 0)
+  const upper = new THREE.ConeGeometry(5.1, 12.5, 7)
+  upper.translate(0, 25, 0)
+  const parts = [lower, upper]
+  const merged = mergeGeometries(parts)
+  if (merged) parts.forEach((p) => p.dispose())
+  return merged ?? parts[0]
+})()
+
+/** Broadleaf: four flat-shaded blobs clumped into one crown. */
+const BROADLEAF_GEO = (() => {
+  const parts: THREE.BufferGeometry[] = []
+  const blobs: [number, number, number, number][] = [
+    [0, 19.5, 0, 8.4],
+    [5.2, 16.2, 2.4, 6.1],
+    [-4.6, 16.8, -2.6, 5.7],
+    [0.6, 25, 0.5, 6.2],
+  ]
+  for (const [x, y, z, r] of blobs) {
+    const geo = new THREE.IcosahedronGeometry(r, 0)
+    geo.translate(x, y, z)
+    parts.push(geo)
+  }
+  const merged = mergeGeometries(parts)
+  if (merged) parts.forEach((p) => p.dispose())
+  return merged ?? parts[0]
+})()
+
+/** Low shrub clump, no trunk. */
+const SHRUB_GEO = (() => {
+  const parts: THREE.BufferGeometry[] = []
+  const blobs: [number, number, number, number][] = [
+    [0, 4.4, 0, 4.9],
+    [3.6, 3.5, 1.2, 3.4],
+    [-3.2, 3.7, -1.4, 3.7],
+  ]
+  for (const [x, y, z, r] of blobs) {
+    const geo = new THREE.IcosahedronGeometry(r, 0)
+    geo.translate(x, y, z)
+    parts.push(geo)
+  }
+  const merged = mergeGeometries(parts)
+  if (merged) parts.forEach((p) => p.dispose())
+  return merged ?? parts[0]
+})()
 
 /** Irregular low-poly rock body for mountains (radial noise, flat base). */
-const ROCK_GEO = (() => {
-  const geo = new THREE.ConeGeometry(30, 76, 6, 3)
-  geo.translate(0, 38, 0)
+function makeRock(radius: number, height: number, sides: number, salt: number): THREE.BufferGeometry {
+  const geo = new THREE.ConeGeometry(radius, height, sides, 3)
+  geo.translate(0, height / 2, 0)
   const pos = geo.attributes.position
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i)
     const z = pos.getZ(i)
-    const n = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453
+    const n = Math.sin(x * 12.9898 + z * 78.233 + salt) * 43758.5453
     const frac = n - Math.floor(n)
-    const radial = 0.72 + frac * 0.56
+    const radial = 0.68 + frac * 0.62
     pos.setXYZ(i, x * radial, pos.getY(i), z * radial)
   }
   geo.computeVertexNormals()
   return geo
-})()
+}
 
-/** Snow cap sitting on the rock body; shares each peak's transform. */
+const ROCK_GEO = makeRock(30, 76, 6, 0)
+const ROCK_GEO_B = makeRock(34, 66, 7, 1.7)
+
+/** Snow cap with a deliberately broken rim so it is not a perfect cone. */
 const SNOW_GEO = (() => {
-  const geo = new THREE.ConeGeometry(13.5, 24, 6, 1)
-  geo.translate(0, 64, 0)
+  const geo = new THREE.ConeGeometry(14.2, 26, 7, 2)
+  geo.translate(0, 62, 0)
+  const pos = geo.attributes.position
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i)
+    const z = pos.getZ(i)
+    if (Math.hypot(x, z) < 0.5) continue
+    const n = Math.sin(x * 4.7 + z * 9.1) * 311.7
+    const frac = n - Math.floor(n)
+    const radial = 0.82 + frac * 0.34
+    pos.setXYZ(i, x * radial, pos.getY(i) - frac * 2.2, z * radial)
+  }
+  geo.computeVertexNormals()
   return geo
 })()
 
@@ -56,28 +116,64 @@ const FOOT_GEO = (() => {
   return geo
 })()
 
-/** Grass tuft: five low-poly blades leaning outward from the center. */
-const GRASS_GEO = (() => {
-  const blades: THREE.BufferGeometry[] = []
-  for (let i = 0; i < 5; i++) {
-    const angle = (i / 5) * Math.PI * 2
-    const lean = 0.28 + (i % 2) * 0.14
-    const blade = new THREE.ConeGeometry(1.7, 10 + (i % 3) * 2.6, 3)
-    blade.translate(0, blade.parameters.height / 2, 0)
-    blade.rotateZ(lean)
-    blade.rotateY(angle)
-    blades.push(blade)
+/**
+ * Grass tuft alpha sheet (black background, soft white blades). alphaMap reads
+ * the green channel, so painting blades on black gives feathered edges.
+ */
+const GRASS_ALPHA = (() => {
+  const size = 128
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')!
+  ctx.fillStyle = '#000000'
+  ctx.fillRect(0, 0, size, size)
+  const rnd = mulberry32(0x9e11)
+  ctx.lineCap = 'round'
+  for (let i = 0; i < 26; i++) {
+    const baseX = 8 + rnd() * (size - 16)
+    const height = 46 + rnd() * 74
+    const lean = (rnd() - 0.5) * 34
+    ctx.strokeStyle = `rgba(255,255,255,${0.55 + rnd() * 0.45})`
+    ctx.lineWidth = 1.6 + rnd() * 2.8
+    ctx.beginPath()
+    ctx.moveTo(baseX, size - 2)
+    ctx.quadraticCurveTo(baseX + lean * 0.35, size - height * 0.55, baseX + lean, size - height)
+    ctx.stroke()
   }
-  const merged = mergeGeometries(blades)
-  blades.forEach((b) => b.dispose())
-  return merged ?? FOLIAGE_GEO
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.anisotropy = 4
+  return tex
+})()
+
+/** Three crossed quads: a cheap, dense grass clump from any camera angle. */
+const GRASS_GEO = (() => {
+  const plane = new THREE.PlaneGeometry(26, 22)
+  plane.translate(0, 11, 0)
+  const parts: THREE.BufferGeometry[] = []
+  for (let i = 0; i < 3; i++) {
+    const board = plane.clone()
+    board.rotateY((i / 3) * Math.PI)
+    parts.push(board)
+  }
+  const merged = mergeGeometries(parts)
+  plane.dispose()
+  if (merged) parts.forEach((p) => p.dispose())
+  return merged ?? parts[0]
 })()
 
 const TRUNK_MAT = new THREE.MeshStandardMaterial({ color: '#4a3524', roughness: 1 })
 const FOLIAGE_MAT = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.95 })
 const ROCK_MAT = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.98, flatShading: true })
 const SNOW_MAT = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.85, flatShading: true })
-const GRASS_MAT = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.95, flatShading: true })
+const GRASS_MAT = new THREE.MeshStandardMaterial({
+  color: '#ffffff',
+  roughness: 0.95,
+  alphaMap: GRASS_ALPHA,
+  alphaTest: 0.38,
+  side: THREE.DoubleSide,
+  flatShading: true,
+})
 
 interface InstanceItem {
   x: number
@@ -86,6 +182,15 @@ interface InstanceItem {
   sx?: number
   sy?: number
   rot: number
+}
+
+interface TreeItem extends InstanceItem {
+  hue: number
+}
+
+interface ForestTree extends TreeItem {
+  /** 0 conifer, 1 broadleaf, 2 shrub. */
+  kind: number
 }
 
 function useInstanceTransform<T extends InstanceItem>(
@@ -148,6 +253,60 @@ function grassCount(footprint: number, density: number): number {
   return Math.min(2800, Math.max(24, Math.round((footprint / 420) * density)))
 }
 
+/** Shared crown tints: conifers darker, broadleaf warmer, shrubs lighter. */
+const coniferTint = (item: TreeItem) => {
+  const color = new THREE.Color()
+  return color.setHSL(0.31 + (item.hue - 0.5) * 0.05, 0.34, 0.15 + item.hue * 0.09)
+}
+const broadleafTint = (item: TreeItem) => {
+  const color = new THREE.Color()
+  return color.setHSL(0.265 + (item.hue - 0.5) * 0.07, 0.4, 0.19 + item.hue * 0.12)
+}
+const shrubTint = (item: TreeItem) => {
+  const color = new THREE.Color()
+  return color.setHSL(0.245 + (item.hue - 0.5) * 0.08, 0.36, 0.22 + item.hue * 0.12)
+}
+
+/** One instanced tree batch: trunk + crown (crown tinted per instance). */
+function TreeBatch({
+  items,
+  crown,
+  tint,
+  trunk = true,
+}: {
+  items: TreeItem[]
+  crown: THREE.BufferGeometry
+  tint: (item: TreeItem, i: number) => THREE.Color
+  trunk?: boolean
+}) {
+  const trunkRef = useRef<THREE.InstancedMesh>(null)
+  const leafRef = useRef<THREE.InstancedMesh>(null)
+  useInstanceTransform(trunkRef, trunk ? items : [])
+  useInstanceTransform(leafRef, items)
+  useInstanceColors(leafRef, items, tint)
+  if (!items.length) return null
+  return (
+    <>
+      {trunk && (
+        <instancedMesh
+          ref={trunkRef}
+          args={[TRUNK_GEO, TRUNK_MAT, items.length]}
+          castShadow
+          receiveShadow
+          frustumCulled={false}
+        />
+      )}
+      <instancedMesh
+        ref={leafRef}
+        args={[crown, FOLIAGE_MAT, items.length]}
+        castShadow
+        receiveShadow
+        frustumCulled={false}
+      />
+    </>
+  )
+}
+
 export function Forest({ area }: { area: Area }) {
   const polyKey = JSON.stringify(area.polygon)
   const holesKey = JSON.stringify(area.holes)
@@ -159,56 +318,101 @@ export function Forest({ area }: { area: Area }) {
   const holes = useMemo(() => areaHoleOutlines(area), [holesKey, area.rounded])
   const footprint = polygonArea(outline)
 
-  const trees = useMemo(() => {
+  const trees = useMemo<ForestTree[]>(() => {
     const count = forestCount(footprint, density)
-    const points = scatterPoints(outline, holes, count, hashString(id))
+    // Clustered placement plus a thin rim keeps the canopy from ending in a
+    // hard scalloped edge.
+    const points = scatterClustered(outline, holes, count, hashString(id), 34)
     const rnd = mulberry32(hashString(id) ^ 0x51ed)
-    return points.map((p) => ({
-      x: p.x,
-      z: p.z,
-      scale: 0.72 + rnd() * 0.72,
-      rot: rnd() * Math.PI * 2,
-      hue: rnd(),
-    }))
+    return points.map((p) => {
+      const kind = rnd()
+      const scale = 0.68 + rnd() * 0.76
+      return {
+        x: p.x,
+        z: p.z,
+        scale,
+        sx: scale * (0.88 + rnd() * 0.34),
+        sy: scale * (0.92 + rnd() * 0.36),
+        rot: rnd() * Math.PI * 2,
+        hue: rnd(),
+        kind: kind < 0.6 ? 0 : kind < 0.9 ? 1 : 2,
+      }
+    })
   }, [outline, holes, footprint, density, id])
 
-  const trunkRef = useRef<THREE.InstancedMesh>(null)
-  const leafRef = useRef<THREE.InstancedMesh>(null)
-
-  useInstanceTransform(trunkRef, trees)
-  useInstanceTransform(leafRef, trees)
-
-  const tint = useMemo(() => {
-    const color = new THREE.Color()
-    return (item: { hue: number }) => color.setHSL(0.3 + (item.hue - 0.5) * 0.07, 0.34, 0.16 + item.hue * 0.13)
-  }, [])
-
-  useInstanceColors(leafRef, trees, tint)
+  const { conifers, broadleaf, shrubs } = useMemo(() => {
+    const conifers: TreeItem[] = []
+    const broadleaf: TreeItem[] = []
+    const shrubs: TreeItem[] = []
+    for (const tree of trees) {
+      if (tree.kind === 0) conifers.push(tree)
+      else if (tree.kind === 1) broadleaf.push(tree)
+      else shrubs.push(tree)
+    }
+    return { conifers, broadleaf, shrubs }
+  }, [trees])
 
   if (!trees.length) return null
 
   return (
     <group>
-      <instancedMesh
-        ref={trunkRef}
-        args={[TRUNK_GEO, TRUNK_MAT, trees.length]}
-        castShadow
-        receiveShadow
-        frustumCulled={false}
-      />
-      <instancedMesh
-        ref={leafRef}
-        args={[FOLIAGE_GEO, FOLIAGE_MAT, trees.length]}
-        castShadow
-        receiveShadow
-        frustumCulled={false}
-      />
+      <TreeBatch items={conifers} crown={CONIFER_GEO} tint={coniferTint} />
+      <TreeBatch items={broadleaf} crown={BROADLEAF_GEO} tint={broadleafTint} />
+      <TreeBatch items={shrubs} crown={SHRUB_GEO} tint={shrubTint} trunk={false} />
     </group>
   )
 }
 
 interface Peak extends InstanceItem {
   hue: number
+}
+
+function mountainTrees(
+  outline: Vec2[],
+  holes: Vec2[][],
+  footprint: number,
+  density: number,
+  id: string,
+): TreeItem[] {
+  const count = Math.min(620, Math.max(4, Math.round(forestCount(footprint, density) * 0.42)))
+  const points = scatterClustered(outline, holes, count, hashString(id) ^ 0x51ed, 26)
+  const rnd = mulberry32(hashString(id) ^ 0x71c3)
+  return points.map((p) => {
+    const scale = 0.5 + rnd() * 0.5
+    return {
+      x: p.x,
+      z: p.z,
+      scale,
+      sx: scale * (0.9 + rnd() * 0.3),
+      sy: scale * (0.9 + rnd() * 0.4),
+      rot: rnd() * Math.PI * 2,
+      hue: rnd(),
+    }
+  })
+}
+
+function mountainTufts(
+  outline: Vec2[],
+  holes: Vec2[][],
+  footprint: number,
+  density: number,
+  id: string,
+): TreeItem[] {
+  const count = Math.min(1600, Math.max(8, Math.round(grassCount(footprint, density) * 0.4)))
+  const points = scatterClustered(outline, holes, count, hashString(id) ^ 0x3dd7, 20)
+  const rnd = mulberry32(hashString(id) ^ 0x6c11)
+  return points.map((p) => {
+    const scale = 0.45 + rnd() * 0.6
+    return {
+      x: p.x,
+      z: p.z,
+      scale,
+      sx: scale * (0.8 + rnd() * 0.4),
+      sy: scale * (0.8 + rnd() * 0.5),
+      rot: rnd() * Math.PI * 2,
+      hue: rnd(),
+    }
+  })
 }
 
 export function Mountain({ area }: { area: Area }) {
@@ -225,7 +429,7 @@ export function Mountain({ area }: { area: Area }) {
 
   const peaks = useMemo<Peak[]>(() => {
     const count = mountainCount(footprint, density)
-    const points = scatterPoints(outline, holes, count, hashString(id) ^ 0x2f1b)
+    const points = scatterClustered(outline, holes, count, hashString(id) ^ 0x2f1b, 30)
     const rnd = mulberry32(hashString(id) ^ 0x7a3d)
     return points.map((p) => {
       const scale = 0.55 + rnd() * 1.05
@@ -242,6 +446,9 @@ export function Mountain({ area }: { area: Area }) {
       }
     })
   }, [outline, holes, footprint, density, id, variant])
+
+  const peaksA = useMemo(() => peaks.filter((_, i) => i % 2 === 0), [peaks])
+  const peaksB = useMemo(() => peaks.filter((_, i) => i % 2 === 1), [peaks])
 
   const foothills = useMemo<Peak[]>(() => {
     const rnd = mulberry32(hashString(id) ^ 0x9c21)
@@ -264,43 +471,30 @@ export function Mountain({ area }: { area: Area }) {
     })
   }, [peaks, variant, id])
 
-  const trees = useMemo(() => {
-    if (variant !== 'forest') return []
-    const count = Math.min(520, Math.max(4, Math.round(forestCount(footprint, density) * 0.35)))
-    const points = scatterPoints(outline, holes, count, hashString(id) ^ 0x51ed)
-    const rnd = mulberry32(hashString(id) ^ 0x71c3)
-    return points.map((p) => ({
-      x: p.x,
-      z: p.z,
-      scale: 0.55 + rnd() * 0.55,
-      rot: rnd() * Math.PI * 2,
-      hue: rnd(),
-    }))
-  }, [variant, outline, holes, footprint, density, id])
+  const trees = useMemo(
+    () =>
+      variant === 'forest' ? mountainTrees(outline, holes, footprint, density, id) : [],
+    [variant, outline, holes, footprint, density, id],
+  )
 
-  const tufts = useMemo(() => {
-    if (variant !== 'grass') return []
-    const count = Math.min(1400, Math.max(8, Math.round(grassCount(footprint, density) * 0.35)))
-    const points = scatterPoints(outline, holes, count, hashString(id) ^ 0x3dd7)
-    const rnd = mulberry32(hashString(id) ^ 0x6c11)
-    return points.map((p) => ({
-      x: p.x,
-      z: p.z,
-      scale: 0.5 + rnd() * 0.7,
-      rot: rnd() * Math.PI * 2,
-      hue: rnd(),
-    }))
-  }, [variant, outline, holes, footprint, density, id])
+  const tufts = useMemo(
+    () => (variant === 'grass' ? mountainTufts(outline, holes, footprint, density, id) : []),
+    [variant, outline, holes, footprint, density, id],
+  )
 
-  const rockRef = useRef<THREE.InstancedMesh>(null)
-  const capRef = useRef<THREE.InstancedMesh>(null)
+  const rockARef = useRef<THREE.InstancedMesh>(null)
+  const rockBRef = useRef<THREE.InstancedMesh>(null)
+  const capARef = useRef<THREE.InstancedMesh>(null)
+  const capBRef = useRef<THREE.InstancedMesh>(null)
   const footRef = useRef<THREE.InstancedMesh>(null)
   const treeTrunkRef = useRef<THREE.InstancedMesh>(null)
   const treeLeafRef = useRef<THREE.InstancedMesh>(null)
   const grassRef = useRef<THREE.InstancedMesh>(null)
 
-  useInstanceTransform(rockRef, peaks)
-  useInstanceTransform(capRef, peaks)
+  useInstanceTransform(rockARef, peaksA)
+  useInstanceTransform(rockBRef, peaksB)
+  useInstanceTransform(capARef, peaksA)
+  useInstanceTransform(capBRef, peaksB)
   useInstanceTransform(footRef, foothills)
   useInstanceTransform(treeTrunkRef, trees)
   useInstanceTransform(treeLeafRef, trees)
@@ -308,7 +502,7 @@ export function Mountain({ area }: { area: Area }) {
 
   const rockTint = useMemo(() => {
     const color = new THREE.Color()
-    return (item: { hue: number }) => {
+    return (item: Peak) => {
       if (variant === 'forest') return color.setHSL(0.27, 0.2, 0.22 + item.hue * 0.12)
       if (variant === 'grass') return color.setHSL(0.21, 0.22, 0.28 + item.hue * 0.14)
       if (variant === 'barren') return color.setHSL(0.07, 0.27, 0.26 + item.hue * 0.15)
@@ -318,7 +512,7 @@ export function Mountain({ area }: { area: Area }) {
 
   const capTint = useMemo(() => {
     const color = new THREE.Color()
-    return (item: { hue: number }) => {
+    return (item: Peak) => {
       if (variant === 'forest') return color.setHSL(0.29, 0.32, 0.2 + item.hue * 0.09)
       if (variant === 'grass') return color.setHSL(0.22, 0.38, 0.4 + item.hue * 0.12)
       return color.setHSL(0.1, 0.06, 0.86 + item.hue * 0.1)
@@ -327,7 +521,7 @@ export function Mountain({ area }: { area: Area }) {
 
   const footTint = useMemo(() => {
     const color = new THREE.Color()
-    return (item: { hue: number }) => {
+    return (item: Peak) => {
       if (variant === 'forest') return color.setHSL(0.26, 0.2, 0.18 + item.hue * 0.1)
       if (variant === 'grass') return color.setHSL(0.2, 0.24, 0.24 + item.hue * 0.12)
       if (variant === 'barren') return color.setHSL(0.06, 0.3, 0.22 + item.hue * 0.12)
@@ -335,22 +529,18 @@ export function Mountain({ area }: { area: Area }) {
     }
   }, [variant])
 
-  const treeTint = useMemo(() => {
-    const color = new THREE.Color()
-    return (item: { hue: number }) =>
-      color.setHSL(0.3 + (item.hue - 0.5) * 0.06, 0.36, 0.15 + item.hue * 0.1)
-  }, [])
-
   const tuftTint = useMemo(() => {
     const color = new THREE.Color()
-    return (item: { hue: number }) =>
+    return (item: TreeItem) =>
       color.setHSL(0.22 + item.hue * 0.08, 0.34 + item.hue * 0.12, 0.3 + item.hue * 0.16)
   }, [])
 
-  useInstanceColors(rockRef, peaks, rockTint)
-  useInstanceColors(capRef, peaks, capTint)
+  useInstanceColors(rockARef, peaksA, rockTint)
+  useInstanceColors(rockBRef, peaksB, rockTint)
+  useInstanceColors(capARef, peaksA, capTint)
+  useInstanceColors(capBRef, peaksB, capTint)
   useInstanceColors(footRef, foothills, footTint)
-  useInstanceColors(treeLeafRef, trees, treeTint)
+  useInstanceColors(treeLeafRef, trees, broadleafTint)
   useInstanceColors(grassRef, tufts, tuftTint)
 
   if (!peaks.length) return null
@@ -358,23 +548,38 @@ export function Mountain({ area }: { area: Area }) {
   return (
     <group>
       <instancedMesh
-        ref={rockRef}
-        args={[ROCK_GEO, ROCK_MAT, peaks.length]}
+        ref={rockARef}
+        args={[ROCK_GEO, ROCK_MAT, Math.max(1, peaksA.length)]}
+        castShadow
+        receiveShadow
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={rockBRef}
+        args={[ROCK_GEO_B, ROCK_MAT, Math.max(1, peaksB.length)]}
         castShadow
         receiveShadow
         frustumCulled={false}
       />
       {variant !== 'barren' && (
-        <instancedMesh
-          ref={capRef}
-          args={[SNOW_GEO, SNOW_MAT, peaks.length]}
-          castShadow
-          frustumCulled={false}
-        />
+        <>
+          <instancedMesh
+            ref={capARef}
+            args={[SNOW_GEO, SNOW_MAT, Math.max(1, peaksA.length)]}
+            castShadow
+            frustumCulled={false}
+          />
+          <instancedMesh
+            ref={capBRef}
+            args={[SNOW_GEO, SNOW_MAT, Math.max(1, peaksB.length)]}
+            castShadow
+            frustumCulled={false}
+          />
+        </>
       )}
       <instancedMesh
         ref={footRef}
-        args={[FOOT_GEO, ROCK_MAT, foothills.length]}
+        args={[FOOT_GEO, ROCK_MAT, Math.max(1, foothills.length)]}
         castShadow
         receiveShadow
         frustumCulled={false}
@@ -390,7 +595,7 @@ export function Mountain({ area }: { area: Area }) {
           />
           <instancedMesh
             ref={treeLeafRef}
-            args={[FOLIAGE_GEO, FOLIAGE_MAT, trees.length]}
+            args={[BROADLEAF_GEO, FOLIAGE_MAT, trees.length]}
             castShadow
             receiveShadow
             frustumCulled={false}
@@ -409,10 +614,6 @@ export function Mountain({ area }: { area: Area }) {
   )
 }
 
-interface Tuft extends InstanceItem {
-  hue: number
-}
-
 export function Grass({ area }: { area: Area }) {
   const polyKey = JSON.stringify(area.polygon)
   const holesKey = JSON.stringify(area.holes)
@@ -424,17 +625,22 @@ export function Grass({ area }: { area: Area }) {
   const holes = useMemo(() => areaHoleOutlines(area), [holesKey, area.rounded])
   const footprint = polygonArea(outline)
 
-  const tufts = useMemo<Tuft[]>(() => {
+  const tufts = useMemo<TreeItem[]>(() => {
     const count = grassCount(footprint, density)
-    const points: Vec2[] = scatterPoints(outline, holes, count, hashString(id) ^ 0x3dd7)
+    const points = scatterClustered(outline, holes, count, hashString(id) ^ 0x3dd7, 18)
     const rnd = mulberry32(hashString(id) ^ 0x6c11)
-    return points.map((p) => ({
-      x: p.x,
-      z: p.z,
-      scale: 0.6 + rnd() * 0.9,
-      rot: rnd() * Math.PI * 2,
-      hue: rnd(),
-    }))
+    return points.map((p) => {
+      const scale = 0.55 + rnd() * 0.85
+      return {
+        x: p.x,
+        z: p.z,
+        scale,
+        sx: scale * (0.82 + rnd() * 0.4),
+        sy: scale * (0.8 + rnd() * 0.5),
+        rot: rnd() * Math.PI * 2,
+        hue: rnd(),
+      }
+    })
   }, [outline, holes, footprint, density, id])
 
   const ref = useRef<THREE.InstancedMesh>(null)
@@ -442,7 +648,7 @@ export function Grass({ area }: { area: Area }) {
 
   const tint = useMemo(() => {
     const color = new THREE.Color()
-    return (item: { hue: number }) =>
+    return (item: TreeItem) =>
       color.setHSL(0.22 + item.hue * 0.09, 0.32 + item.hue * 0.14, 0.28 + item.hue * 0.17)
   }, [])
 

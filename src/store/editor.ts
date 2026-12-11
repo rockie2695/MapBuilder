@@ -57,6 +57,20 @@ export interface ActiveHandle {
 
 export type RoadStart = { kind: 'city'; id: string } | { kind: 'point'; point: Vec2 }
 
+/** View-only scene layers that can be toggled from the inspector. */
+export type LayerKey = 'cities' | 'roads' | 'rivers' | 'areas' | 'vegetation' | 'peaks'
+
+export const LAYER_KEYS: LayerKey[] = ['cities', 'roads', 'rivers', 'areas', 'vegetation', 'peaks']
+
+const DEFAULT_LAYERS: Record<LayerKey, boolean> = {
+  cities: true,
+  roads: true,
+  rivers: true,
+  areas: true,
+  vegetation: true,
+  peaks: true,
+}
+
 interface EditorState {
   doc: MapDoc
   tool: Tool
@@ -100,6 +114,8 @@ interface EditorState {
   season: Season
   /** Extra cities picked with Shift+click (multi-select). */
   selectedCityIds: string[]
+  /** Visibility of scene layers (view preference, not part of the saved doc). */
+  layers: Record<LayerKey, boolean>
 
   /* view / mode */
   setTool: (tool: Tool) => void
@@ -119,6 +135,7 @@ interface EditorState {
   setShadowQuality: (quality: ShadowQuality) => void
   setRoadSnap: (snap: boolean) => void
   setSeason: (season: Season) => void
+  toggleLayer: (layer: LayerKey) => void
   toggleCitySelection: (id: string) => void
   clearCitySelection: () => void
   deleteSelectedCities: () => void
@@ -307,6 +324,7 @@ export const useEditor = create<EditorState>()((set, get) => {
     roadSnap: true,
     season: 'summer',
     selectedCityIds: [],
+    layers: { ...DEFAULT_LAYERS },
 
     setTool: (tool) =>
       set((s) => ({
@@ -343,6 +361,7 @@ export const useEditor = create<EditorState>()((set, get) => {
     setShadowQuality: (shadowQuality) => set({ shadowQuality }),
     setRoadSnap: (roadSnap) => set({ roadSnap }),
     setSeason: (season) => set({ season }),
+    toggleLayer: (layer) => set((s) => ({ layers: { ...s.layers, [layer]: !s.layers[layer] } })),
     toggleCitySelection: (id) =>
       set((s) => ({
         selectedCityIds: s.selectedCityIds.includes(id)

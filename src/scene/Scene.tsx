@@ -7,6 +7,7 @@ import { RoadLayer } from './RoadLayer'
 import { RoadDraft } from './RoadDraft'
 import { RiverLayer } from './RiverLayer'
 import { AreaLayer } from './AreaLayer'
+import { WaterEdges } from './WaterEdges'
 import { Handles } from './Handles'
 import { AreaDraft } from './AreaDraft'
 import { RiverDraft } from './RiverDraft'
@@ -17,8 +18,11 @@ import { Interaction } from './Interaction'
 import { SceneLabels } from './SceneLabels'
 import { rendererRef } from './rendererRef'
 import { PROBE } from './probe'
+import { WaterAnimation } from './water'
+import { useEditor } from '../store/editor'
 
 export function Scene() {
+  const layers = useEditor((s) => s.layers)
   return (
     <>
       <Canvas
@@ -37,15 +41,21 @@ export function Scene() {
       <fogExp2 attach="fog" args={['#1c1814', 0.00011]} />
 
       <LightingRig />
+      <WaterAnimation />
 
       <Ground />
       <Underlay />
 
-      {!PROBE.has('noareas') && <AreaLayer />}
-      {!PROBE.has('norivers') && <RiverLayer />}
-      {!PROBE.has('noroads') && <RoadLayer />}
-      {!PROBE.has('nocities') && <CityLayer />}
-      {!PROBE.has('nopeaks') && <PeakLayer />}
+      {layers.areas && !PROBE.has('noareas') && (
+        <>
+          <AreaLayer showVegetation={layers.vegetation} />
+          <WaterEdges />
+        </>
+      )}
+      {layers.rivers && !PROBE.has('norivers') && <RiverLayer />}
+      {layers.roads && !PROBE.has('noroads') && <RoadLayer />}
+      {layers.cities && !PROBE.has('nocities') && <CityLayer />}
+      {layers.peaks && !PROBE.has('nopeaks') && <PeakLayer />}
       <Handles />
       <AreaDraft />
       <RiverDraft />

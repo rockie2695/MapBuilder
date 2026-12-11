@@ -77,6 +77,7 @@ export function SceneLabels() {
   const selection = useEditor((s) => s.selection)
   const selectedCityIds = useEditor((s) => s.selectedCityIds)
   const showLabels = useEditor((s) => s.showLabels)
+  const layers = useEditor((s) => s.layers)
   const world = useEditor((s) => s.doc.world)
   const divs = useRef<Record<string, HTMLDivElement | null>>({})
 
@@ -86,7 +87,7 @@ export function SceneLabels() {
     const selectedIds =
       selection?.type === 'city' ? new Set([selection.id, ...selectedCityIds]) : new Set(selectedCityIds)
 
-    for (const city of cities) {
+    for (const city of layers.cities ? cities : []) {
       const selected = selectedIds.has(city.id)
       const isCounty = city.kind === 'county'
       out.push({
@@ -106,7 +107,7 @@ export function SceneLabels() {
       })
     }
 
-    for (const area of areas) {
+    for (const area of layers.areas ? areas : []) {
       const outline = areaOutline(area)
       if (outline.length < 3) continue
       const center = polygonCentroid(outline)
@@ -125,7 +126,7 @@ export function SceneLabels() {
       })
     }
 
-    for (const peak of peaks) {
+    for (const peak of layers.peaks ? peaks : []) {
       const selected = selection?.type === 'peak' && selection.id === peak.id
       const name = `${peak.name ?? ''} ${peak.height > 0 ? '▲' : '▼'}${Math.abs(Math.round(peak.height))}`
       out.push({
@@ -147,7 +148,7 @@ export function SceneLabels() {
     // capital (and the current selection) keeps its spot.
     out.sort((a, b) => a.priority - b.priority)
     return out
-  }, [cities, areas, peaks, selection, selectedCityIds, world])
+  }, [cities, areas, peaks, selection, selectedCityIds, world, layers])
 
   useEffect(() => {
     let raf = 0

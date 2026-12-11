@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from 'react'
 import { Line } from '@react-three/drei'
 import type { ThreeEvent } from '@react-three/fiber'
+import * as THREE from 'three'
 import type { Area, AreaKind } from '../map/types'
 import {
   areaHoleOutlines,
@@ -15,6 +16,7 @@ import { useEditor } from '../store/editor'
 import { Forest, Grass, Mountain } from './Vegetation'
 import { Farm } from './Farm'
 import { PROBE } from './probe'
+import { SEA_UV_UNIT, seaNormalScale, seaWaterGlint, seaWaterNormal } from './water'
 
 /** Fill lift above the terrain; clears the mesh/analytic interpolation gap. */
 const FILL_LIFT = 1.8
@@ -50,7 +52,7 @@ const FILL_ORDER: Record<AreaKind, number> = {
   territory: 30,
 }
 
-export function AreaLayer() {
+export function AreaLayer({ showVegetation = true }: { showVegetation?: boolean }) {
   const areas = useEditor((s) => s.doc.areas)
   const selection = useEditor((s) => s.selection)
 
@@ -60,6 +62,7 @@ export function AreaLayer() {
         <AreaView
           key={area.id}
           area={area}
+          showVegetation={showVegetation}
           selected={selection?.type === 'area' && selection.id === area.id}
         />
       ))}
@@ -67,7 +70,15 @@ export function AreaLayer() {
   )
 }
 
-function AreaView({ area, selected }: { area: Area; selected: boolean }) {
+function AreaView({
+  area,
+  selected,
+  showVegetation,
+}: {
+  area: Area
+  selected: boolean
+  showVegetation: boolean
+}) {
   const polyKey = JSON.stringify(area.polygon)
   const holesKey = JSON.stringify(area.holes)
   const world = useEditor((s) => s.doc.world)
@@ -77,10 +88,22 @@ function AreaView({ area, selected }: { area: Area; selected: boolean }) {
       const flat = shapeGeometryFromPolygon(areaOutline(area), areaHoleOutlines(area))
       const geo = drapeGeometry(flat, worldHeight(world), FILL_LIFT, drapeEdge(world.grid))
       flat.dispose()
+      if (area.kind === 'water') {
+        // World-space UVs for the animated ripple normal map. drapeGeometry
+        // drops the ShapeGeometry UVs, and a shared world scale keeps every
+        // sea/lake on the same physical ripple size.
+        const pos = geo.getAttribute('position')
+        const uv = new Float32Array(pos.count * 2)
+        for (let i = 0; i < pos.count; i++) {
+          uv[i * 2] = pos.getX(i) / SEA_UV_UNIT
+          uv[i * 2 + 1] = pos.getZ(i) / SEA_UV_UNIT
+        }
+        geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
+      }
       return geo
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [polyKey, holesKey, area.rounded, world],
+    [polyKey, holesKey, area.rounded, area.kind, world],
   )
   useEffect(() => () => geometry.dispose(), [geometry])
 
@@ -139,8 +162,13 @@ function AreaView({ area, selected }: { area: Area; selected: boolean }) {
         <mesh geometry={geometry} renderOrder={FILL_ORDER[area.kind]} onPointerDown={onPointerDown} onClick={onClick}>
           <meshStandardMaterial
             color={area.color}
-            roughness={area.kind === 'water' ? 0.25 : 0.95}
-            metalness={area.kind === 'water' ? 0.05 : 0}
+            roughness={area.kind === 'water' ? 0.18 : 0.95}
+            metalness={area.kind === 'water' ? 0.08 : 0}
+            normalMap={area.kind === 'water' ? seaWaterNormal : undefined}
+            normalScale={area.kind === 'water' ? seaNormalScale : undefined}
+            emissive={area.kind === 'water' ? '#bfe3ff' : undefined}
+            emissiveMap={area.kind === 'water' ? seaWaterGlint : undefined}
+            emissiveIntensity={area.kind === 'water' ? 0.15 : 0}
             transparent
             opacity={area.opacity}
             depthWrite={false}
@@ -173,7 +201,7 @@ function AreaView({ area, selected }: { area: Area; selected: boolean }) {
         />
       )}
 
-      {!PROBE.has('noveg') && (
+      {showVegetation && !PROBE.has('noveg') && (
         <>
           {area.kind === 'farm' && <Farm area={area} />}
           {area.kind === 'forest' && <Forest area={area} />}
