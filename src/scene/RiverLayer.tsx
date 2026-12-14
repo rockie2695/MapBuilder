@@ -258,6 +258,8 @@ function RiverView({
   const onPointerDown = (e: ThreeEvent<PointerEvent>) => {
     if (e.button !== 0) return
     const store = useEditor.getState()
+    // While a march is armed, every click picks the destination on the ground.
+    if (store.marchLeaderId) return
     if (store.tool !== 'select') return
     e.stopPropagation()
     store.setSelection({ type: 'river', id: river.id })
@@ -267,6 +269,7 @@ function RiverView({
   // Prevent the ground from clearing the selection when clicking the river.
   const onClick = (e: ThreeEvent<MouseEvent>) => {
     const store = useEditor.getState()
+    if (store.marchLeaderId) return
     if (store.tool === 'select') {
       e.stopPropagation()
       if (e.delta <= 4) store.setSelection({ type: 'river', id: river.id })

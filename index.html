@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" class="h-full bg-ink" style="background: #15110d">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -63,34 +63,13 @@
       }
     </script>
 
-    <style>
-      html,
-      body {
-        margin: 0;
-        height: 100%;
-        background: #15110d;
-      }
-
-      #root {
-        min-height: 100%;
-      }
-
-      .boot-screen {
-        display: grid;
-        min-height: 100vh;
-        place-items: center;
-        color: #e9c77a;
-        font-family: 'Songti SC', SimSun, serif;
-        letter-spacing: 3px;
-      }
-    </style>
   </head>
-  <body>
-    <div id="root">
-      <div class="boot-screen">灰烬地图工坊</div>
+  <body class="m-0 h-full overflow-hidden bg-ink font-sans text-text-warm antialiased [font-synthesis:none]">
+    <div id="root" class="relative h-full">
+      <div class="grid min-h-dvh place-items-center font-lore tracking-[3px] text-gold-bright">灰烬地图工坊</div>
     </div>
     <noscript>
-      <p style="padding: 24px; color: #e9c77a; font-family: sans-serif">
+      <p class="p-6 font-sans text-gold-bright">
         灰烬地图工坊需要启用 JavaScript 与 WebGL 才能运行。
       </p>
     </noscript>

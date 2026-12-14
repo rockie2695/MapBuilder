@@ -12,6 +12,7 @@ import { Handles } from './Handles'
 import { AreaDraft } from './AreaDraft'
 import { RiverDraft } from './RiverDraft'
 import { PeakLayer } from './PeakLayer'
+import { LeaderLayer } from './LeaderLayer'
 import { LightingRig } from './LightingRig'
 import { CameraRig } from './CameraRig'
 import { Interaction } from './Interaction'
@@ -26,6 +27,7 @@ export function Scene() {
   return (
     <>
       <Canvas
+      className="touch-none"
       shadows
       dpr={[1, 2]}
       gl={{ antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' }}
@@ -55,6 +57,7 @@ export function Scene() {
       {layers.rivers && !PROBE.has('norivers') && <RiverLayer />}
       {layers.roads && !PROBE.has('noroads') && <RoadLayer />}
       {layers.cities && !PROBE.has('nocities') && <CityLayer />}
+      {layers.leaders && !PROBE.has('noleaders') && <LeaderLayer />}
       {layers.peaks && !PROBE.has('nopeaks') && <PeakLayer />}
       <Handles />
       <AreaDraft />

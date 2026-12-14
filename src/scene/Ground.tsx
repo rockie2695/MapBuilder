@@ -150,10 +150,16 @@ export function Ground() {
   const onClick = (e: ThreeEvent<MouseEvent>) => {
     if (e.button !== 0 || e.delta > 4) return
     const store = useEditor.getState()
+    if (store.marchLeaderId) {
+      store.orderMarch(store.marchLeaderId, { x: e.point.x, z: e.point.z })
+      return
+    }
     if (store.tool === 'select') {
       store.setSelection(null)
     } else if (store.tool === 'city') {
       store.addCity({ x: e.point.x, z: e.point.z })
+    } else if (store.tool === 'leader') {
+      store.addLeader({ x: e.point.x, z: e.point.z })
     } else if (store.tool === 'area') {
       store.addDraftPoint({ x: e.point.x, z: e.point.z })
     } else if (store.tool === 'river') {

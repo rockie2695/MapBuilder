@@ -6,6 +6,7 @@ import type {
   City,
   CityKind,
   HeightPoint,
+  Leader,
   Lighting,
   MapDoc,
   MountainVariant,
@@ -25,6 +26,9 @@ import {
   CITY_DEFAULT_COLOR,
   GRID_MAX,
   GRID_MIN,
+  LEADER_DEFAULT_COLOR,
+  LEADER_DEFAULT_SOLDIERS,
+  LEADER_SOLDIERS_MAX,
   MAX_VIEW_DIST,
   MIN_VIEW_DIST,
   PEAK_HEIGHT_DEFAULT,
@@ -47,7 +51,11 @@ const HISTORY_LIMIT = 60
 
 let dragBase: MapDoc | null = null
 let dragDirty = false
-let clipboard: City | Road | River | Area | null = null
+let clipboard: City | Road | River | Area | Leader | null = null
+let marchRaf = 0
+let marchId: string | null = null
+/** March speed in world units per second. */
+const MARCH_SPEED = 900
 
 export interface ActiveHandle {
   kind: 'via' | 'vertex' | 'riverPoint'
@@ -58,9 +66,9 @@ export interface ActiveHandle {
 export type RoadStart = { kind: 'city'; id: string } | { kind: 'point'; point: Vec2 }
 
 /** View-only scene layers that can be toggled from the inspector. */
-export type LayerKey = 'cities' | 'roads' | 'rivers' | 'areas' | 'vegetation' | 'peaks'
+export type LayerKey = 'cities' | 'roads' | 'rivers' | 'areas' | 'vegetation' | 'peaks' | 'leaders'
 
-export const LAYER_KEYS: LayerKey[] = ['cities', 'roads', 'rivers', 'areas', 'vegetation', 'peaks']
+export const LAYER_KEYS: LayerKey[] = ['cities', 'roads', 'rivers', 'areas', 'vegetation', 'peaks', 'leaders']
 
 const DEFAULT_LAYERS: Record<LayerKey, boolean> = {
   cities: true,
@@ -69,6 +77,7 @@ const DEFAULT_LAYERS: Record<LayerKey, boolean> = {
   areas: true,
   vegetation: true,
   peaks: true,
+  leaders: true,
 }
 
 interface EditorState {
@@ -81,6 +90,8 @@ interface EditorState {
   draft: Vec2[] | null
   riverDraft: Vec2[] | null
   cursor: Vec2
+  /** Terrain height under the cursor, shown in the status bar. */
+  cursorY: number
   lighting: Lighting
   viewDist: number
   viewResetToken: number
@@ -106,12 +117,19 @@ interface EditorState {
   peakHeight: number
   peakRadius: number
 
+  /* leader tool defaults */
+  leaderName: string
+  leaderSoldiers: number
+  leaderColor: string
+
   /* UI */
   inspectorOpen: boolean
   showLabels: boolean
   shadowQuality: ShadowQuality
   roadSnap: boolean
   season: Season
+  /** Leader waiting for a march destination click, if any. */
+  marchLeaderId: string | null
   /** Extra cities picked with Shift+click (multi-select). */
   selectedCityIds: string[]
   /** Visibility of scene layers (view preference, not part of the saved doc). */
@@ -123,7 +141,7 @@ interface EditorState {
   setAreaKind: (kind: AreaKind) => void
   setSelection: (selection: Selection) => void
   setActiveHandle: (handle: ActiveHandle | null) => void
-  setCursor: (cursor: Vec2) => void
+  setCursor: (cursor: Vec2, y?: number) => void
   setRoadStart: (start: RoadStart | null) => void
   setViewDist: (d: number) => void
   setLighting: (lighting: Lighting) => void
@@ -162,6 +180,10 @@ interface EditorState {
   setPeakHeight: (height: number) => void
   setPeakRadius: (radius: number) => void
 
+  setLeaderName: (name: string) => void
+  setLeaderSoldiers: (soldiers: number) => void
+  setLeaderColor: (color: string) => void
+
   /* doc */
   setDocName: (name: string) => void
   setWorld: (patch: Omit<Partial<MapDoc['world']>, 'image'> & { image?: MapDoc['world']['image'] | null }) => void
@@ -169,6 +191,18 @@ interface EditorState {
   patchCity: (id: string, patch: Partial<City>) => void
   patchCityLive: (id: string, patch: Partial<City>) => void
   moveCityLive: (id: string, x: number, z: number) => void
+
+  addLeader: (p: Vec2) => void
+  patchLeader: (id: string, patch: Partial<Leader>) => void
+  patchLeaderLive: (id: string, patch: Partial<Leader>) => void
+  moveLeaderLive: (id: string, x: number, z: number) => void
+  /** Arm a leader so the next ground click becomes its march destination. */
+  beginMarch: (id: string) => void
+  cancelMarch: () => void
+  /** Run the army to `p`, committing one undo step when it arrives. */
+  orderMarch: (id: string, p: Vec2) => void
+  /** Abort a march in progress (used by undo/load/other drags). */
+  stopMarch: () => void
 
   roadClick: (cityId: string) => void
   roadClickGround: (p: Vec2) => void
@@ -295,6 +329,7 @@ export const useEditor = create<EditorState>()((set, get) => {
     draft: null,
     riverDraft: null,
     cursor: { x: 0, z: 0 },
+    cursorY: 0,
     lighting: 'day',
     viewDist: 4700,
     viewResetToken: 0,
@@ -318,11 +353,15 @@ export const useEditor = create<EditorState>()((set, get) => {
     mountainVariant: 'snow',
     peakHeight: PEAK_HEIGHT_DEFAULT,
     peakRadius: PEAK_RADIUS_DEFAULT,
+    leaderName: '',
+    leaderSoldiers: LEADER_DEFAULT_SOLDIERS,
+    leaderColor: LEADER_DEFAULT_COLOR,
     inspectorOpen: false,
     showLabels: true,
     shadowQuality: 'high',
     roadSnap: true,
     season: 'summer',
+    marchLeaderId: null,
     selectedCityIds: [],
     layers: { ...DEFAULT_LAYERS },
 
@@ -333,6 +372,7 @@ export const useEditor = create<EditorState>()((set, get) => {
         draft: null,
         riverDraft: null,
         activeHandle: null,
+        marchLeaderId: null,
         selection: tool === 'select' ? s.selection : null,
       })),
     toggleTool: (tool) => {
@@ -340,9 +380,9 @@ export const useEditor = create<EditorState>()((set, get) => {
       get().setTool(current === tool && tool !== 'select' ? 'select' : tool)
     },
     setAreaKind: (areaKind) => set({ areaKind, areaColor: AREA_DEFAULT_COLOR[areaKind] }),
-    setSelection: (selection) => set({ selection, activeHandle: null }),
+    setSelection: (selection) => set({ selection, activeHandle: null, marchLeaderId: null }),
     setActiveHandle: (activeHandle) => set({ activeHandle }),
-    setCursor: (cursor) => set({ cursor }),
+    setCursor: (cursor, y) => set(y === undefined ? { cursor } : { cursor, cursorY: y }),
     setRoadStart: (roadStart) => set({ roadStart }),
     setViewDist: (viewDist) => set({ viewDist }),
     setLighting: (lighting) => set({ lighting }),
@@ -404,6 +444,8 @@ export const useEditor = create<EditorState>()((set, get) => {
         clipboard = structuredClone(doc.rivers.find((r) => r.id === selection.id) ?? null)
       } else if (selection.type === 'area') {
         clipboard = structuredClone(doc.areas.find((a) => a.id === selection.id) ?? null)
+      } else if (selection.type === 'leader') {
+        clipboard = structuredClone(doc.leaders.find((l) => l.id === selection.id) ?? null)
       }
     },
     pasteSelection: () => {
@@ -412,6 +454,21 @@ export const useEditor = create<EditorState>()((set, get) => {
       const offset = (p: Vec2 | undefined) => (p ? { x: Math.round(p.x + 90), z: Math.round(p.z + 90) } : undefined)
       const clonePoints = (pts: Vec2[]) => pts.map((p) => ({ x: Math.round(p.x + 90), z: Math.round(p.z + 90) }))
 
+      if ('soldiers' in clip) {
+        const src = clip as Leader
+        const id = uid('ld')
+        commit((doc) => {
+          doc.leaders.push({
+            ...structuredClone(src),
+            id,
+            x: Math.round(src.x + 90),
+            z: Math.round(src.z + 90),
+            name: `${src.name}${i18n.t('defaults.copy')}`,
+          })
+        })
+        set({ selection: { type: 'leader', id } })
+        return
+      }
       if ('kind' in clip && 'name' in clip && 'x' in clip) {
         const src = clip as City
         const id = uid('c')
@@ -546,6 +603,10 @@ export const useEditor = create<EditorState>()((set, get) => {
     setMountainVariant: (mountainVariant) => set({ mountainVariant }),
     setPeakHeight: (peakHeight) => set({ peakHeight }),
     setPeakRadius: (peakRadius) => set({ peakRadius }),
+    setLeaderName: (leaderName) => set({ leaderName }),
+    setLeaderSoldiers: (leaderSoldiers) =>
+      set({ leaderSoldiers: Math.round(clamp(leaderSoldiers, 1, LEADER_SOLDIERS_MAX)) }),
+    setLeaderColor: (leaderColor) => set({ leaderColor }),
 
     setDocName: (name) => commit((d) => { d.meta.name = name }),
     addPeak: (p) => {
@@ -634,6 +695,101 @@ export const useEditor = create<EditorState>()((set, get) => {
         city.z = Math.round(z)
       }
     }),
+
+    addLeader: (p) => {
+      const id = uid('ld')
+      const st = get()
+      const index = st.doc.leaders.length + 1
+      const name = st.leaderName.trim() || i18n.t('defaults.leader', { n: index })
+      commit((doc) => {
+        doc.leaders.push({
+          id,
+          name,
+          x: Math.round(p.x),
+          z: Math.round(p.z),
+          soldiers: Math.round(clamp(st.leaderSoldiers, 1, LEADER_SOLDIERS_MAX)),
+          color: st.leaderColor,
+          rot: 0,
+        })
+      })
+      set({ selection: { type: 'leader', id } })
+    },
+    patchLeader: (id, patch) => commit((doc) => {
+      const leader = doc.leaders.find((l) => l.id === id)
+      if (leader) Object.assign(leader, patch)
+    }),
+    patchLeaderLive: (id, patch) => live((doc) => {
+      const leader = doc.leaders.find((l) => l.id === id)
+      if (leader) Object.assign(leader, patch)
+    }),
+    moveLeaderLive: (id, x, z) => live((doc) => {
+      const leader = doc.leaders.find((l) => l.id === id)
+      if (leader) {
+        leader.x = Math.round(x)
+        leader.z = Math.round(z)
+      }
+    }),
+
+    beginMarch: (id) => {
+      get().stopMarch()
+      const leader = get().doc.leaders.find((l) => l.id === id)
+      if (!leader) return
+      set({ tool: 'select', selection: { type: 'leader', id }, marchLeaderId: id })
+    },
+    cancelMarch: () => set({ marchLeaderId: null }),
+    stopMarch: () => {
+      if (marchRaf) {
+        cancelAnimationFrame(marchRaf)
+        marchRaf = 0
+      }
+      if (!marchId) return
+      marchId = null
+      // A march runs inside a drag transaction, so close it to land one undo step.
+      if (dragBase) get().endDrag()
+      set({ marchLeaderId: null })
+    },
+    orderMarch: (id, p) => {
+      const st = get()
+      st.stopMarch()
+      const leader = st.doc.leaders.find((l) => l.id === id)
+      if (!leader) return
+
+      const fromX = leader.x
+      const fromZ = leader.z
+      const toX = Math.round(p.x)
+      const toZ = Math.round(p.z)
+      const distance = Math.hypot(toX - fromX, toZ - fromZ)
+      set({ marchLeaderId: null })
+      if (distance < 2) return
+
+      const rot = (Math.atan2(toX - fromX, toZ - fromZ) * 180) / Math.PI
+      const duration = Math.min(14000, Math.max(700, (distance / MARCH_SPEED) * 1000))
+      const start = performance.now()
+
+      get().beginDrag()
+      marchId = id
+      const step = () => {
+        if (marchId !== id) return
+        const t = Math.min(1, (performance.now() - start) / duration)
+        // Ease in and out so the block starts and stops like troops, not a slider.
+        const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2
+        live((doc) => {
+          const target = doc.leaders.find((l) => l.id === id)
+          if (!target) return
+          target.x = Math.round(fromX + (toX - fromX) * eased)
+          target.z = Math.round(fromZ + (toZ - fromZ) * eased)
+          target.rot = (rot + 360) % 360
+        })
+        if (t >= 1) {
+          marchRaf = 0
+          marchId = null
+          get().endDrag()
+          return
+        }
+        marchRaf = requestAnimationFrame(step)
+      }
+      marchRaf = requestAnimationFrame(step)
+    },
 
     roadClick: (cityId) => {
       const { roadStart, doc } = get()
@@ -858,6 +1014,7 @@ export const useEditor = create<EditorState>()((set, get) => {
     deleteSelection: () => {
       const selection = get().selection
       if (!selection) return
+      get().stopMarch()
       commit((doc) => {
         if (selection.type === 'city') {
           const city = doc.cities.find((c) => c.id === selection.id)
@@ -880,6 +1037,8 @@ export const useEditor = create<EditorState>()((set, get) => {
           doc.rivers = doc.rivers.filter((r) => r.id !== selection.id)
         } else if (selection.type === 'peak') {
           doc.world.peaks = (doc.world.peaks ?? []).filter((p) => p.id !== selection.id)
+        } else if (selection.type === 'leader') {
+          doc.leaders = doc.leaders.filter((l) => l.id !== selection.id)
         } else {
           doc.areas = doc.areas.filter((a) => a.id !== selection.id)
         }
@@ -895,46 +1054,56 @@ export const useEditor = create<EditorState>()((set, get) => {
       set({ activeHandle: null })
     },
 
-    undo: () => set((s) => {
-      if (!s.undoStack.length) return {}
-      const previous = s.undoStack[s.undoStack.length - 1]
-      return {
-        doc: previous,
-        undoStack: s.undoStack.slice(0, -1),
-        redoStack: [...s.redoStack, s.doc],
+    undo: () => {
+      get().stopMarch()
+      set((s) => {
+        if (!s.undoStack.length) return {}
+        const previous = s.undoStack[s.undoStack.length - 1]
+        return {
+          doc: previous,
+          undoStack: s.undoStack.slice(0, -1),
+          redoStack: [...s.redoStack, s.doc],
+          selection: null,
+          activeHandle: null,
+          draft: null,
+          riverDraft: null,
+          roadStart: null,
+        }
+      })
+    },
+    redo: () => {
+      get().stopMarch()
+      set((s) => {
+        if (!s.redoStack.length) return {}
+        const next = s.redoStack[s.redoStack.length - 1]
+        return {
+          doc: next,
+          redoStack: s.redoStack.slice(0, -1),
+          undoStack: [...s.undoStack, s.doc],
+          selection: null,
+          activeHandle: null,
+          draft: null,
+          riverDraft: null,
+          roadStart: null,
+        }
+      })
+    },
+    newDoc: () => {
+      get().stopMarch()
+      set((s) => ({
+        doc: createEmptyDoc(),
         selection: null,
-        activeHandle: null,
         draft: null,
         riverDraft: null,
         roadStart: null,
-      }
-    }),
-    redo: () => set((s) => {
-      if (!s.redoStack.length) return {}
-      const next = s.redoStack[s.redoStack.length - 1]
-      return {
-        doc: next,
-        redoStack: s.redoStack.slice(0, -1),
+        activeHandle: null,
         undoStack: [...s.undoStack, s.doc],
-        selection: null,
-        activeHandle: null,
-        draft: null,
-        riverDraft: null,
-        roadStart: null,
-      }
-    }),
-    newDoc: () => set((s) => ({
-      doc: createEmptyDoc(),
-      selection: null,
-      draft: null,
-      riverDraft: null,
-      roadStart: null,
-      activeHandle: null,
-      undoStack: [...s.undoStack, s.doc],
-      redoStack: [],
-      inspectorOpen: false,
-    })),
-    applyTemplate: (id) =>
+        redoStack: [],
+        inspectorOpen: false,
+      }))
+    },
+    applyTemplate: (id) => {
+      get().stopMarch()
       set((s) => ({
         doc: buildTemplate(id),
         selection: null,
@@ -945,18 +1114,22 @@ export const useEditor = create<EditorState>()((set, get) => {
         undoStack: [...s.undoStack, s.doc],
         redoStack: [],
         inspectorOpen: false,
-      })),
-    loadDoc: (doc) => set((s) => ({
-      doc,
-      selection: null,
-      draft: null,
-      riverDraft: null,
-      roadStart: null,
-      activeHandle: null,
-      undoStack: [...s.undoStack, s.doc],
-      redoStack: [],
-      inspectorOpen: false,
-    })),
+      }))
+    },
+    loadDoc: (doc) => {
+      get().stopMarch()
+      set((s) => ({
+        doc,
+        selection: null,
+        draft: null,
+        riverDraft: null,
+        roadStart: null,
+        activeHandle: null,
+        undoStack: [...s.undoStack, s.doc],
+        redoStack: [],
+        inspectorOpen: false,
+      }))
+    },
     importJson: (text) => {
       const doc = parseMapDoc(JSON.parse(text))
       get().loadDoc(doc)

@@ -14,7 +14,7 @@ export type MountainVariant = 'snow' | 'forest' | 'grass' | 'barren'
 export type Lighting = 'day' | 'dusk' | 'night'
 export type Season = 'spring' | 'summer' | 'autumn' | 'winter'
 export type ShadowQuality = 'off' | 'low' | 'high'
-export type Tool = 'select' | 'city' | 'road' | 'river' | 'area' | 'terrain'
+export type Tool = 'select' | 'city' | 'road' | 'river' | 'area' | 'terrain' | 'leader'
 
 export interface City {
   id: string
@@ -25,6 +25,22 @@ export interface City {
   size: number
   color: string
   /** Model yaw in degrees (0–360). Old documents without it default to 0. */
+  rot?: number
+}
+
+/**
+ * A commander with a bodyguard block. `soldiers` is the true headcount shown on
+ * the banner and in the inspector; the scene draws a capped, compressed number
+ * of low-poly figures so huge armies stay cheap.
+ */
+export interface Leader {
+  id: string
+  name: string
+  x: number
+  z: number
+  soldiers: number
+  color: string
+  /** Facing in degrees (0–360); defaults to 0 for older data. */
   rot?: number
 }
 
@@ -114,11 +130,18 @@ export interface MapDoc {
   roads: Road[]
   rivers: River[]
   areas: Area[]
+  leaders: Leader[]
 }
 
-export type Selection = { type: 'city' | 'road' | 'river' | 'area' | 'peak'; id: string } | null
+export type Selection = { type: 'city' | 'road' | 'river' | 'area' | 'peak' | 'leader'; id: string } | null
 
 export const CITY_KINDS: CityKind[] = ['city', 'town', 'county', 'port', 'pass']
+
+/**
+ * World-unit multiplier applied on top of a city's `size`. Shared by the models,
+ * the pick rings and the label heights so a settlement and its text always agree.
+ */
+export const CITY_SCALE = 1.3
 
 export const CITY_DEFAULT_COLOR: Record<CityKind, string> = {
   city: '#8c4632',
@@ -168,6 +191,20 @@ export const AREA_DEFAULT_OPACITY: Record<AreaKind, number> = {
   grass: 0.4,
   farm: 0.5,
   territory: 0.18,
+}
+
+/** Army defaults. */
+export const LEADER_DEFAULT_COLOR = '#a4473f'
+export const LEADER_DEFAULT_SOLDIERS = 100
+export const LEADER_SOLDIERS_MAX = 1000000
+
+/**
+ * How many soldier models an army of `soldiers` draws. Grows with the square
+ * root so thousands still read as a bigger block, then caps out for performance.
+ */
+export function soldierModelCount(soldiers: number): number {
+  const headcount = Number.isFinite(soldiers) ? Math.max(1, soldiers) : 1
+  return Math.max(4, Math.min(140, Math.round(4 + Math.sqrt(headcount) * 1.2)))
 }
 
 export const RIVER_DEFAULT_WIDTH = 26

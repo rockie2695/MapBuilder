@@ -67,6 +67,7 @@ export const TOOL_KEY = {
   river: 'tools.river',
   area: 'tools.area',
   terrain: 'tools.terrain',
+  leader: 'tools.leader',
 } as const
 
 export const CITY_KIND_KEY = {

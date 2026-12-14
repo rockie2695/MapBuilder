@@ -105,6 +105,8 @@ function RoadView({
   const onPointerDown = (e: ThreeEvent<PointerEvent>) => {
     if (e.button !== 0) return
     const store = useEditor.getState()
+    // While a march is armed, every click picks the destination on the ground.
+    if (store.marchLeaderId) return
     if (store.tool !== 'select') return
     e.stopPropagation()
     store.setSelection({ type: 'road', id: road.id })
@@ -114,6 +116,7 @@ function RoadView({
   // Prevent the ground from clearing the selection / cancelling a pending road end.
   const onClick = (e: ThreeEvent<MouseEvent>) => {
     const store = useEditor.getState()
+    if (store.marchLeaderId) return
     if (store.tool === 'select') {
       e.stopPropagation()
       if (e.delta <= 4) store.setSelection({ type: 'road', id: road.id })

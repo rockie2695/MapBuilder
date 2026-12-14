@@ -28,7 +28,11 @@ export const selectInput =
 export const rangeInput = 'h-[22px] w-full accent-gold'
 
 export const colorInput =
-  'h-8 w-full cursor-pointer rounded-lg border border-line bg-black/25 p-[3px]'
+  'h-8 w-full cursor-pointer rounded-lg border border-line bg-black/25 p-[3px] [color-scheme:dark]'
+
+/** Thin parchment scrollbar for the scrollable inspector cards. */
+export const scrollPane =
+  '[scrollbar-width:thin] [scrollbar-color:rgba(206,170,106,0.25)_transparent] [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-thumb]:rounded [&::-webkit-scrollbar-thumb]:bg-[rgba(206,170,106,0.25)] [&::-webkit-scrollbar-track]:bg-transparent'
 
 export const hintBox =
   'rounded-lg border border-dashed border-gold/25 bg-black/[0.18] px-2.5 py-2 text-[11.5px] leading-relaxed text-muted'
@@ -39,7 +43,7 @@ export const sectionTitle =
   'mt-2 text-xs font-semibold uppercase tracking-[2px] text-muted'
 
 export const panelTitle =
-  "flex items-center gap-2 font-['Songti_SC','SimSun','Noto_Serif_SC',serif] text-base font-semibold tracking-[2px] text-gold-bright"
+  'flex items-center gap-2 font-lore text-base font-semibold tracking-[2px] text-gold-bright'
 
 export const statusPill =
   'rounded-full border border-gold/40 bg-gold/15 px-2.5 py-0.5 text-[11px] text-gold-bright'

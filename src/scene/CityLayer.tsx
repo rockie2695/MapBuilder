@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import type { ThreeEvent } from '@react-three/fiber'
+import { CITY_SCALE } from '../map/types'
 import type { City } from '../map/types'
 import { hashString, mulberry32 } from '../map/util'
 import { reliefHeight } from '../map/terrain'
@@ -307,6 +308,8 @@ function CityModel({
   const onPointerDown = (e: ThreeEvent<PointerEvent>) => {
     if (e.button !== 0) return
     const store = useEditor.getState()
+    // While a march is armed, every click picks the destination on the ground.
+    if (store.marchLeaderId) return
     if (store.tool === 'select') {
       e.stopPropagation()
       if (e.shiftKey) {
@@ -360,7 +363,7 @@ function CityModel({
 
   return (
     <>
-      <group position={[city.x, groundY, city.z]} scale={city.size * 1.3} rotation-y={THREE.MathUtils.degToRad(city.rot ?? 0)}>
+      <group position={[city.x, groundY, city.z]} scale={city.size * CITY_SCALE} rotation-y={THREE.MathUtils.degToRad(city.rot ?? 0)}>
         {city.kind === 'pass' ? (
           <PassFortress roofMat={roofMat} />
         ) : (
@@ -396,7 +399,7 @@ function CityModel({
 
       {!preview && selected && (
         <mesh ref={ringRef} rotation-x={-Math.PI / 2} position={[city.x, groundY + 5.8, city.z]}>
-          <ringGeometry args={[38 * city.size * 1.3, 47 * city.size * 1.3, 48]} />
+          <ringGeometry args={[38 * city.size * CITY_SCALE, 47 * city.size * CITY_SCALE, 48]} />
           <meshBasicMaterial color="#ffc23d" transparent opacity={0.9} side={THREE.DoubleSide} />
         </mesh>
       )}
@@ -430,7 +433,7 @@ function CountySeatModel({
   onPointerDown: (e: ThreeEvent<PointerEvent>) => void
   onClick: (e: ThreeEvent<MouseEvent>) => void
 }) {
-  const s = city.size * 1.3
+  const s = city.size * CITY_SCALE
   return (
     <>
       <group position={[city.x, groundY, city.z]} scale={s} rotation-y={THREE.MathUtils.degToRad(city.rot ?? 0)}>
@@ -526,7 +529,7 @@ function CountyLayer() {
     const dummy = new THREE.Object3D()
     counties.forEach((city, index) => {
       const y = reliefHeight(city.x, city.z, world)
-      const s = city.size * 1.3
+      const s = city.size * CITY_SCALE
       const rot = THREE.MathUtils.degToRad(city.rot ?? 0)
 
       dummy.position.set(city.x, y, city.z)
@@ -570,6 +573,8 @@ function CountyLayer() {
     const city = pickCity(e.instanceId)
     if (!city) return
     const store = useEditor.getState()
+    // While a march is armed, every click picks the destination on the ground.
+    if (store.marchLeaderId) return
     if (store.tool === 'select') {
       e.stopPropagation()
       if (e.shiftKey) {
@@ -589,6 +594,7 @@ function CountyLayer() {
     const city = pickCity(e.instanceId)
     if (!city) return
     const store = useEditor.getState()
+    if (store.marchLeaderId) return
     if (store.tool === 'select') {
       e.stopPropagation()
       if (e.delta > 4 || e.shiftKey) return

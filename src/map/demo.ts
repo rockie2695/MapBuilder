@@ -21,6 +21,7 @@ export function createEmptyDoc(name = i18n.t('defaults.untitled')): MapDoc {
     roads: [],
     rivers: [],
     areas: [],
+    leaders: [],
   }
 }
 

@@ -17,6 +17,7 @@ import {
   ROAD_KINDS,
   SEASON_KINDS,
   SHADOW_QUALITIES,
+  soldierModelCount,
   WORLD_MAX_SIZE,
   WORLD_MIN_SIZE,
   type Area,
@@ -24,6 +25,7 @@ import {
   type City,
   type CityKind,
   type HeightPoint,
+  type Leader,
   type Lighting,
   type MountainVariant,
   type Road,
@@ -54,6 +56,7 @@ import {
   panelButton,
   panelTitle,
   rangeInput,
+  scrollPane,
   selectInput,
   sectionTitle,
   textInput,
@@ -74,6 +77,7 @@ const DOT: Record<string, string> = {
   farm: 'bg-[#c9a24a]',
   territory: 'bg-[#a4473f]',
   peak: 'bg-[#8a6a42]',
+  leader: 'bg-[#d8a05a]',
 }
 
 export function Inspector() {
@@ -89,6 +93,9 @@ export function Inspector() {
   const area = selection?.type === 'area' ? doc.areas.find((a) => a.id === selection.id) : undefined
   const peak = selection?.type === 'peak'
     ? (doc.world.peaks ?? []).find((p) => p.id === selection.id)
+    : undefined
+  const leader = selection?.type === 'leader'
+    ? doc.leaders.find((l) => l.id === selection.id)
     : undefined
 
   const lighting = useEditor((s) => s.lighting)
@@ -193,6 +200,17 @@ export function Inspector() {
         kind: 'peak',
       })
     })
+    doc.leaders.forEach((l, i) => {
+      rows.push({
+        key: `l${l.id}`,
+        type: 'leader',
+        id: l.id,
+        name: l.name || `${t('inspector.leader.heading')} ${i + 1}`,
+        x: l.x,
+        z: l.z,
+        kind: 'leader',
+      })
+    })
     return rows
   }, [doc, t])
 
@@ -213,16 +231,16 @@ export function Inspector() {
         (a) => a.kind === 'forest' || a.kind === 'mountain' || a.kind === 'grass',
       ).length,
       peaks: (doc.world.peaks ?? []).length,
+      leaders: doc.leaders.length,
     }),
     [doc],
   )
 
   return (
     <aside
-      className={`inspector-scroll absolute top-3.5 right-3.5 bottom-[58px] z-10 flex w-[296px] flex-col gap-3 overflow-y-auto rounded-[14px] border border-line p-4 pt-[18px] shadow-[0_18px_46px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,238,196,0.07)] backdrop-blur-[10px] transition-[transform,opacity] duration-200 max-[1023px]:top-2.5 max-[1023px]:right-2.5 max-[1023px]:bottom-2.5 max-[1023px]:z-40 max-[1023px]:w-[min(86vw,320px)] ${
+      className={`${scrollPane} absolute top-3.5 right-3.5 bottom-[58px] z-10 flex w-[296px] flex-col gap-3 overflow-y-auto rounded-[14px] border border-line bg-[linear-gradient(180deg,rgba(41,33,25,0.95),rgba(23,18,14,0.96))] p-4 pt-[18px] shadow-[0_18px_46px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,238,196,0.07)] backdrop-blur-[10px] transition-[transform,opacity] duration-200 max-[1023px]:top-2.5 max-[1023px]:right-2.5 max-[1023px]:bottom-2.5 max-[1023px]:z-40 max-[1023px]:w-[min(86vw,320px)] ${
         inspectorOpen ? '' : 'max-[1023px]:pointer-events-none max-[1023px]:translate-x-[calc(100%+0.75rem)] max-[1023px]:opacity-0'
       }`}
-      style={{ background: 'linear-gradient(180deg, rgba(41,33,25,0.95), rgba(23,18,14,0.96))' }}
     >
       <button
         className="mb-1 hidden self-end rounded-lg border border-line bg-black/20 px-2.5 py-1 text-[12px] text-text-warm max-[1023px]:inline-flex"
@@ -295,7 +313,7 @@ export function Inspector() {
             ref={underlayInput}
             type="file"
             accept="image/*"
-            style={{ display: 'none' }}
+            className="hidden"
             onChange={async (e) => {
               const file = e.target.files?.[0]
               e.target.value = ''
@@ -435,7 +453,7 @@ export function Inspector() {
             onChange={(e) => setObjectFilter(e.target.value)}
             className="w-full rounded-[10px] border border-line bg-black/25 px-2.5 py-1.5 text-[12.5px] text-text-warm outline-none placeholder:text-muted focus:border-gold/50"
           />
-          <div className="inspector-scroll flex max-h-[240px] shrink-0 flex-col gap-1 overflow-y-auto pr-0.5">
+          <div className={`${scrollPane} flex max-h-[240px] shrink-0 flex-col gap-1 overflow-y-auto pr-0.5`}>
             {visibleRows.map((row) => (
               <div
                 key={row.key}
@@ -468,11 +486,12 @@ export function Inspector() {
               <div className={metaLine}>{objectFilter ? t('inspector.layers.empty') : t('inspector.layers.empty')}</div>
             )}
           </div>
-          <div className="grid grid-cols-4 gap-2">
+          <div className="grid grid-cols-5 gap-2">
             <Stat value={doc.cities.length} label={t('inspector.stats.cities')} />
             <Stat value={doc.roads.length} label={t('inspector.stats.roads')} />
             <Stat value={doc.rivers.length} label={t('inspector.stats.rivers')} />
             <Stat value={doc.areas.length} label={t('inspector.stats.areas')} />
+            <Stat value={doc.leaders.length} label={t('inspector.stats.leaders')} />
           </div>
           <div className="grid grid-cols-4 gap-2">
             <Stat value={(doc.world.peaks ?? []).length} label={t('inspector.stats.peaks')} />
@@ -558,6 +577,7 @@ export function Inspector() {
       {river && <RiverPanel river={river} />}
       {area && <AreaPanel area={area} />}
       {peak && <PeakPanel peak={peak} />}
+      {leader && <LeaderPanel leader={leader} />}
     </aside>
   )
 }
@@ -900,6 +920,58 @@ function PeakPanel({ peak }: { peak: HeightPoint }) {
 }
 
 /* ---------- small fields ---------- */
+
+function LeaderPanel({ leader }: { leader: Leader }) {
+  const { t } = useTranslation()
+  const patch = useEditor((s) => s.patchLeader)
+  const patchLive = useEditor((s) => s.patchLeaderLive)
+  const remove = () => useEditor.getState().deleteSelection()
+  const models = soldierModelCount(leader.soldiers)
+
+  return (
+    <>
+      <h2 className={panelTitle}>
+        <Circle kind="leader" /> {t('inspector.leader.heading')}
+      </h2>
+      <TextField label={t('fields.name')} value={leader.name} onCommit={(name) => patch(leader.id, { name })} />
+      <NumberField
+        label={t('fields.soldiers')}
+        value={leader.soldiers}
+        min={1}
+        max={1000000}
+        step={100}
+        onCommit={(soldiers) => patch(leader.id, { soldiers: Math.round(soldiers) })}
+      />
+      <div className={metaLine}>
+        {t('inspector.leader.soldiers', { count: leader.soldiers.toLocaleString('en-US') })} ·{' '}
+        {t('inspector.leader.models', { count: models })}
+      </div>
+      <ColorField label={t('fields.color')} value={leader.color} onChange={(color) => patchLive(leader.id, { color })} />
+      <RangeField
+        label={t('fields.rotate')}
+        value={leader.rot ?? 0}
+        min={0}
+        max={360}
+        step={5}
+        format={(v) => `${Math.round(v)}°`}
+        onChange={(rot) => patchLive(leader.id, { rot })}
+      />
+      <div className={metaLine}>
+        X {Math.round(leader.x)} · Z {Math.round(leader.z)}
+      </div>
+      <button className={panelButton} onClick={() => useEditor.getState().beginMarch(leader.id)}>
+        {t('inspector.leader.march')}
+      </button>
+      <p className={hintBox}>{t('inspector.leader.hint')}</p>
+      <button className={panelButton} onClick={() => useEditor.getState().copySelection()}>
+        {t('actions.copy')}
+      </button>
+      <button className={dangerButton} onClick={remove}>
+        {t('inspector.leader.remove')}
+      </button>
+    </>
+  )
+}
 
 function NumberField({
   label,

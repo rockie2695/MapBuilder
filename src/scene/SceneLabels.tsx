@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
+import { CITY_SCALE } from '../map/types'
 import type { HeightPoint } from '../map/types'
 import { areaOutline, polygonCentroid } from '../map/geometry'
 import { reliefHeight } from '../map/terrain'
@@ -64,6 +65,29 @@ const CITY_MAX_DISTANCE: Record<string, number> = {
 /** Height-point labels show name plus the signed height in world units. */
 const PEAK_LABEL = { cjk: 12.5, latin: 7.2, pad: 18, h: 21 }
 
+/** Army labels show the commander and the true headcount. */
+const LEADER_LABEL = { cjk: 13, latin: 7.8, pad: 26, h: 22 }
+
+/*
+ * Labels are DOM nodes outside the R3F tree, so their look is expressed as
+ * plain Tailwind recipes here instead of a stylesheet. Selected states use the
+ * important suffix so they win over the base colours regardless of CSS order.
+ */
+const CITY_LABEL_CLASS =
+  'font-lore text-[13px] leading-[1.2] tracking-[1.2px] text-[#2b2013] bg-[rgba(244,232,204,0.88)] border border-[rgba(99,74,40,0.45)] rounded-[3px] px-[7px] pt-px pb-0.5 whitespace-nowrap shadow-[0_3px_10px_rgba(0,0,0,0.3)] [text-shadow:0_1px_0_rgba(255,255,255,0.4)]'
+const CITY_LABEL_SELECTED = 'bg-[#f8e8b8]! border-[#b8860b]! text-[#1c1409]!'
+
+const AREA_LABEL_CLASS =
+  'font-lore text-[11.5px] leading-[1.2] tracking-[2.5px] text-[#e8d9b8] bg-[rgba(30,24,18,0.62)] border border-[rgba(206,170,106,0.35)] rounded-full px-2.5 py-0.5 whitespace-nowrap [text-shadow:0_1px_2px_rgba(0,0,0,0.65)] pointer-events-none'
+
+const PEAK_LABEL_CLASS =
+  'font-lore text-[11.5px] leading-[1.2] tracking-[2px] text-[#f0e0c0] bg-[rgba(52,38,22,0.68)] border border-[rgba(206,170,106,0.55)] rounded-[3px] px-[9px] py-0.5 whitespace-nowrap [text-shadow:0_1px_2px_rgba(0,0,0,0.65)] pointer-events-none'
+const PEAK_LABEL_SELECTED = 'bg-[rgba(248,232,184,0.92)]! border-[#b8860b]! text-[#1c1409]!'
+
+const LEADER_LABEL_CLASS =
+  'font-lore text-[12.5px] leading-[1.2] tracking-[1.2px] text-[#2b1a12] bg-[rgba(246,231,199,0.92)] border border-[rgba(150,70,50,0.6)] border-l-[3px] border-l-[#a4473f] rounded-[3px] py-0.5 pr-2 pl-1.5 whitespace-nowrap shadow-[0_3px_10px_rgba(0,0,0,0.32)] [text-shadow:0_1px_0_rgba(255,255,255,0.35)] pointer-events-none'
+const LEADER_LABEL_SELECTED = 'bg-[#f8e8b8]! border-[#b8860b]! text-[#1c1409]!'
+
 /**
  * City and region name labels drawn as plain DOM on top of the canvas.
  * Lives outside the R3F tree: labels are positioned by projecting their world
@@ -74,6 +98,7 @@ export function SceneLabels() {
   const cities = useEditor((s) => s.doc.cities)
   const areas = useEditor((s) => s.doc.areas)
   const peaks = useEditor((s) => s.doc.world.peaks ?? EMPTY_PEAKS)
+  const leaders = useEditor((s) => s.doc.leaders)
   const selection = useEditor((s) => s.selection)
   const selectedCityIds = useEditor((s) => s.selectedCityIds)
   const showLabels = useEditor((s) => s.showLabels)
@@ -93,12 +118,12 @@ export function SceneLabels() {
       out.push({
         id: `c${city.id}`,
         name: city.name,
-        className: `city-label${selected ? ' is-selected' : ''}`,
+        className: selected ? `${CITY_LABEL_CLASS} ${CITY_LABEL_SELECTED}` : CITY_LABEL_CLASS,
         x: city.x,
         z: city.z,
         y:
           reliefHeight(city.x, city.z, world) +
-          (isCounty ? 34 * city.size * 1.3 + 14 : 66 * city.size * 1.3 + 24),
+          (isCounty ? 34 * city.size * CITY_SCALE + 14 : 66 * city.size * CITY_SCALE + 24),
         w: labelWidth(city.name, CITY_LABEL.cjk, CITY_LABEL.latin, CITY_LABEL.pad),
         h: CITY_LABEL.h,
         maxDistance: CITY_MAX_DISTANCE[city.kind] ?? Infinity,
@@ -114,7 +139,7 @@ export function SceneLabels() {
       out.push({
         id: `a${area.id}`,
         name: area.name,
-        className: 'area-label',
+        className: AREA_LABEL_CLASS,
         x: center.x,
         z: center.z,
         y: (area.kind === 'mountain' ? 150 : 40) + reliefHeight(center.x, center.z, world),
@@ -132,7 +157,7 @@ export function SceneLabels() {
       out.push({
         id: `p${peak.id}`,
         name,
-        className: `peak-label${selected ? ' is-selected' : ''}`,
+        className: selected ? `${PEAK_LABEL_CLASS} ${PEAK_LABEL_SELECTED}` : PEAK_LABEL_CLASS,
         x: peak.x,
         z: peak.z,
         y: reliefHeight(peak.x, peak.z, world) + Math.max(34, Math.min(220, Math.abs(peak.height))) + 46,
@@ -144,11 +169,31 @@ export function SceneLabels() {
       })
     }
 
+    for (const leader of layers.leaders ? leaders : []) {
+      const selected = selection?.type === 'leader' && selection.id === leader.id
+      const name = `${leader.name} · ${leader.soldiers.toLocaleString('en-US')}`
+      out.push({
+        id: `l${leader.id}`,
+        name,
+        className: selected ? `${LEADER_LABEL_CLASS} ${LEADER_LABEL_SELECTED}` : LEADER_LABEL_CLASS,
+        x: leader.x,
+        z: leader.z,
+        // Above the banner top (90 local units × ARMY_SCALE) so the flag can
+        // never hide the label when the army turns away from the camera.
+        y: reliefHeight(leader.x, leader.z, world) + 230,
+        w: labelWidth(name, LEADER_LABEL.cjk, LEADER_LABEL.latin, LEADER_LABEL.pad),
+        h: LEADER_LABEL.h,
+        maxDistance: Infinity,
+        priority: selected ? 0 : 1,
+        pinned: selected,
+      })
+    }
+
     // Higher priority first: when labels compete for the same pixels the
     // capital (and the current selection) keeps its spot.
     out.sort((a, b) => a.priority - b.priority)
     return out
-  }, [cities, areas, peaks, selection, selectedCityIds, world, layers])
+  }, [cities, areas, peaks, leaders, selection, selectedCityIds, world, layers])
 
   useEffect(() => {
     let raf = 0
@@ -213,8 +258,8 @@ export function SceneLabels() {
           ref={(el) => {
             divs.current[target.id] = el
           }}
-          className={target.className}
-          style={{ position: 'absolute', top: 0, left: 0, display: 'none' }}
+          className={`absolute top-0 left-0 p-0 ${target.className}`}
+          style={{ display: 'none' }}
         >
           {target.name}
         </div>

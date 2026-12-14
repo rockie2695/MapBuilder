@@ -43,6 +43,7 @@ export function useHotkeys(): void {
       if (e.key === 'Escape') {
         store.cancelDraft()
         store.setRoadStart(null)
+        store.stopMarch()
         store.setSelection(null)
         store.clearCitySelection()
         store.setInspectorOpen(false)
@@ -71,6 +72,7 @@ export function useHotkeys(): void {
         else if (e.key === '5') store.toggleTool('river')
         else if (e.key === '4') store.toggleTool('area')
         else if (e.key === '6') store.toggleTool('terrain')
+        else if (e.key === '7') store.toggleTool('leader')
       }
     }
 

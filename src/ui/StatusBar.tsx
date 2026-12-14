@@ -10,20 +10,24 @@ const STATUS_KEY = {
   river: 'status.river',
   area: 'status.area',
   terrain: 'status.terrain',
+  leader: 'status.leader',
 } as const
 
 export function StatusBar() {
   const { t } = useTranslation()
   const tool = useEditor((s) => s.tool)
   const cursor = useEditor((s) => s.cursor)
+  const cursorY = useEditor((s) => s.cursorY)
   const viewDist = useEditor((s) => s.viewDist)
   const cityCount = useEditor((s) => s.doc.cities.length)
   const roadCount = useEditor((s) => s.doc.roads.length)
   const riverCount = useEditor((s) => s.doc.rivers.length)
   const areaCount = useEditor((s) => s.doc.areas.length)
+  const leaderCount = useEditor((s) => s.doc.leaders.length)
   const draft = useEditor((s) => s.draft)
   const riverDraft = useEditor((s) => s.riverDraft)
   const roadStart = useEditor((s) => s.roadStart)
+  const marchLeaderId = useEditor((s) => s.marchLeaderId)
 
   const zoom = Math.round((DEFAULT_VIEW_DIST / viewDist) * 100)
 
@@ -34,6 +38,7 @@ export function StatusBar() {
       {draft && <span className={statusPill}>{t('status.draft', { count: draft.length })}</span>}
       {riverDraft && <span className={statusPill}>{t('status.draft', { count: riverDraft.length })}</span>}
       {roadStart && <span className={statusPill}>{t('status.roadStart')}</span>}
+      {marchLeaderId && <span className={statusPill}>{t('status.marchTarget')}</span>}
 
       <span className="flex-1" />
 
@@ -43,10 +48,11 @@ export function StatusBar() {
           roads: roadCount,
           rivers: riverCount,
           areas: areaCount,
+          leaders: leaderCount,
         })}
       </span>
       <span className="tracking-[0.5px] tabular-nums max-[768px]:hidden">
-        X {Math.round(cursor.x)} · Z {Math.round(cursor.z)}
+        X {Math.round(cursor.x)} · Z {Math.round(cursor.z)} · {t('status.elevation')} {Math.round(cursorY)}
       </span>
       <div className="flex shrink-0 items-center gap-2">
         <input

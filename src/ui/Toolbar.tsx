@@ -7,6 +7,7 @@ import {
   CITY_KINDS,
   MOUNTAIN_VARIANTS,
   ROAD_KINDS,
+  soldierModelCount,
   type AreaKind,
   type CityKind,
   type MountainVariant,
@@ -38,6 +39,7 @@ const TOOLS: { id: Tool; key: string }[] = [
   { id: 'river', key: '5' },
   { id: 'area', key: '4' },
   { id: 'terrain', key: '6' },
+  { id: 'leader', key: '7' },
 ]
 
 function download(filename: string, content: string, mime = 'application/json'): void {
@@ -162,6 +164,13 @@ export function Toolbar() {
   const setPeakHeight = useEditor((s) => s.setPeakHeight)
   const setPeakRadius = useEditor((s) => s.setPeakRadius)
 
+  const leaderName = useEditor((s) => s.leaderName)
+  const leaderSoldiers = useEditor((s) => s.leaderSoldiers)
+  const leaderColor = useEditor((s) => s.leaderColor)
+  const setLeaderName = useEditor((s) => s.setLeaderName)
+  const setLeaderSoldiers = useEditor((s) => s.setLeaderSoldiers)
+  const setLeaderColor = useEditor((s) => s.setLeaderColor)
+
   const exportJson = () => {
     const doc = useEditor.getState().doc
     download(`${safeName(doc.meta.name)}.json`, JSON.stringify(doc, null, 2))
@@ -242,7 +251,7 @@ export function Toolbar() {
           <input
             type="color"
             aria-label={t('fields.color')}
-            className="h-7 w-9 cursor-pointer rounded border border-line bg-black/25 p-0.5"
+            className="h-7 w-9 cursor-pointer rounded border border-line bg-black/25 p-0.5 [color-scheme:dark]"
             value={cityColor}
             onChange={(e) => setCityColor(e.target.value)}
           />
@@ -359,7 +368,7 @@ export function Toolbar() {
           <input
             type="color"
             aria-label={t('fields.color')}
-            className="h-7 w-9 shrink-0 cursor-pointer rounded border border-line bg-black/25 p-0.5"
+            className="h-7 w-9 shrink-0 cursor-pointer rounded border border-line bg-black/25 p-0.5 [color-scheme:dark]"
             value={areaColor}
             onChange={(e) => setAreaColor(e.target.value)}
           />
@@ -403,18 +412,56 @@ export function Toolbar() {
         </>
       )
     }
+    if (tool === 'leader') {
+      return (
+        <>
+          <OptionLabel>{t('fields.name')}</OptionLabel>
+          <input
+            type="text"
+            aria-label={t('fields.name')}
+            className="w-28 rounded-[9px] border border-line bg-black/25 px-2 py-1 text-[12px] text-text-warm outline-none focus:border-gold/50"
+            value={leaderName}
+            placeholder={t('inspector.leader.heading')}
+            onChange={(e) => setLeaderName(e.target.value)}
+          />
+          <OptionsDivider />
+          <OptionLabel>{t('fields.soldiers')}</OptionLabel>
+          <input
+            type="number"
+            aria-label={t('fields.soldiers')}
+            className="w-24 rounded-[9px] border border-line bg-black/25 px-2 py-1 text-[12px] text-text-warm tabular-nums outline-none focus:border-gold/50"
+            min={1}
+            max={1000000}
+            step={100}
+            value={leaderSoldiers}
+            onChange={(e) => setLeaderSoldiers(Number(e.target.value))}
+          />
+          <span className="text-[11px] text-gold tabular-nums" title={t('fields.soldiers')}>
+            ≈ {soldierModelCount(leaderSoldiers)}
+          </span>
+          <OptionsDivider />
+          <OptionLabel>{t('fields.color')}</OptionLabel>
+          <input
+            type="color"
+            aria-label={t('fields.color')}
+            className="h-7 w-9 shrink-0 cursor-pointer rounded border border-line bg-black/25 p-0.5 [color-scheme:dark]"
+            value={leaderColor}
+            onChange={(e) => setLeaderColor(e.target.value)}
+          />
+        </>
+      )
+    }
     return null
   })()
 
   return (
     <header
-      className="absolute top-3.5 right-[326px] left-3.5 z-20 flex flex-col gap-1.5 rounded-[14px] border border-line px-2.5 py-2 shadow-[0_16px_40px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,238,196,0.07)] backdrop-blur-[10px] max-[1023px]:top-2.5 max-[1023px]:right-2.5 max-[1023px]:left-2.5 max-[640px]:gap-1"
-      style={{ background: 'linear-gradient(180deg, rgba(41,33,25,0.95), rgba(23,18,14,0.96))' }}
+      className="absolute top-3.5 right-[326px] left-3.5 z-20 flex flex-col gap-1.5 rounded-[14px] border border-line bg-[linear-gradient(180deg,rgba(41,33,25,0.95),rgba(23,18,14,0.96))] px-2.5 py-2 shadow-[0_16px_40px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,238,196,0.07)] backdrop-blur-[10px] max-[1023px]:top-2.5 max-[1023px]:right-2.5 max-[1023px]:left-2.5 max-[640px]:gap-1"
     >
       <div className="flex flex-wrap items-center gap-1.5">
         <div className="flex items-baseline gap-2 px-1 max-[1180px]:hidden">
           <span className="text-[15px] text-gold">✦</span>
-          <span className="font-['Songti_SC','SimSun','Noto_Serif_SC',serif] text-[15px] tracking-[2px] whitespace-nowrap text-gold-bright">
+          <span className="font-lore text-[15px] tracking-[2px] whitespace-nowrap text-gold-bright">
             {t('brand')}
           </span>
         </div>
@@ -469,7 +516,7 @@ export function Toolbar() {
 
         <div className="flex items-center gap-1 max-[640px]:hidden">
           <button
-            className={`${toolbarButton} hide-from-lg`}
+            className={`${toolbarButton} lg:hidden!`}
             onClick={() => setInspectorOpen(!inspectorOpen)}
             aria-expanded={inspectorOpen}
             title={t('actions.inspector')}
@@ -494,7 +541,7 @@ export function Toolbar() {
         </div>
 
         <button
-          className={`${toolbarButton} hide-from-sm`}
+          className={`${toolbarButton} sm:hidden!`}
           onClick={() => setMoreOpen(!moreOpen)}
           aria-expanded={moreOpen}
         >
@@ -504,8 +551,7 @@ export function Toolbar() {
 
       {moreOpen && (
         <div
-          className="absolute top-full right-0 z-30 mt-2 hidden w-52 flex-col gap-1 rounded-xl border border-line p-2 shadow-[0_18px_46px_rgba(0,0,0,0.55)] max-[640px]:flex"
-          style={{ background: 'linear-gradient(180deg, rgba(41,33,25,0.98), rgba(23,18,14,0.98))' }}
+          className="absolute top-full right-0 z-30 mt-2 hidden w-52 flex-col gap-1 rounded-xl border border-line bg-[linear-gradient(180deg,rgba(41,33,25,0.98),rgba(23,18,14,0.98))] p-2 shadow-[0_18px_46px_rgba(0,0,0,0.55)] max-[640px]:flex"
         >
           <button className={`${toolbarButton} w-full justify-start`} onClick={() => { setInspectorOpen(true); setMoreOpen(false) }}>
             {t('actions.inspector')}
@@ -555,11 +601,10 @@ export function Toolbar() {
           onClick={() => setTemplatesOpen(false)}
         >
           <div
-            className="flex w-[min(94vw,460px)] flex-col gap-3 rounded-[14px] border border-line p-4 shadow-[0_24px_60px_rgba(0,0,0,0.6)]"
-            style={{ background: 'linear-gradient(180deg, rgba(41,33,25,0.98), rgba(23,18,14,0.98))' }}
+            className="flex w-[min(94vw,460px)] flex-col gap-3 rounded-[14px] border border-line bg-[linear-gradient(180deg,rgba(41,33,25,0.98),rgba(23,18,14,0.98))] p-4 shadow-[0_24px_60px_rgba(0,0,0,0.6)]"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 className="m-0 font-['Songti_SC','SimSun','Noto_Serif_SC',serif] text-base tracking-[2px] text-gold-bright">
+            <h3 className="m-0 font-lore text-base tracking-[2px] text-gold-bright">
               {t('dialogs.templates')}
             </h3>
             <p className="m-0 text-[12px] leading-relaxed text-muted">{t('dialogs.templatesHint')}</p>
@@ -595,7 +640,7 @@ export function Toolbar() {
         ref={fileRef}
         type="file"
         accept=".json,application/json"
-        style={{ display: 'none' }}
+        className="hidden"
         onChange={handleFile}
       />
     </header>

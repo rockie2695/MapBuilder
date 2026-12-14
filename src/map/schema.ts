@@ -82,6 +82,16 @@ const peakSchema = z.object({
   radius: z.number().positive(),
 })
 
+const leaderSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  x: z.number().finite(),
+  z: z.number().finite(),
+  soldiers: z.number().int().min(1).max(1000000),
+  color: z.string(),
+  rot: z.number().finite().min(0).max(360).default(0),
+})
+
 export const mapDocSchema = z.object({
   version: z.literal(1),
   meta: z.object({
@@ -101,6 +111,7 @@ export const mapDocSchema = z.object({
   roads: z.array(roadSchema),
   rivers: z.array(riverSchema).default([]),
   areas: z.array(areaSchema),
+  leaders: z.array(leaderSchema).default([]),
 })
 
 export function parseMapDoc(input: unknown): MapDoc {
